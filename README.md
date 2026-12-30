@@ -37,6 +37,9 @@ keep the same. They sync once a day, or when you press the button.
 Open a playlist to see which songs are on which service, and what is still waiting. The
 play button opens a song in the service that has it.
 
+To bring a synced playlist to one more service, open it and switch that service on. When there
+is no playlist with that name, the app offers to make a private one and copies the songs.
+
 Songs are matched by recording code (ISRC), or by artist, title and length. Remixes, live
 and acoustic versions count as different songs, and a karaoke or cover version never
 replaces the original.

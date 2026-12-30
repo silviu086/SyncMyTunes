@@ -284,6 +284,30 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(page.login.isChecked(), not text)
             self.assertEqual(bool(self.window.progress.text()), bool(text))
 
+    def test_switch_on_a_service_without_the_playlist(self):
+        config = {**settings.DEFAULTS, "playlists": [{"name": "Local", "services": ["spotify", "tidal"]}]}
+        row = state()["overview"][0]
+        shown = dict(config=config, overview=[{**row, "playlist": "Local", "service": s, "count": 16} for s in ("spotify", "tidal")],
+                     remote_playlists={"spotify": {"Local": 16}, "tidal": {"Local": 16}, "youtube": {}})
+        self.give(**shown)
+        page = self.window.pages["Playlists"][0]
+        page.open("Local")
+        self.window.done(state(job="songs", songs=[], **shown))
+        self.sent.clear()
+        find = lambda: next(b for b in page.song_view.findChildren(Switch) if b.text() == "YouTube" and not b.isHidden())
+        self.assertEqual((find().isEnabled(), find().isChecked()), (True, False))
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.No) as asked:
+            find().click()
+        self.assertIn("16 songs", asked.call_args[0][2])
+        self.assertEqual((self.sent, find().isChecked()), ([], False))
+        with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+            find().click()
+        self.assertEqual(self.sent, [("add_service", "Local", "youtube")])
+        self.window.done(state(job="add_service", **shown))
+        self.assertEqual(self.sent[-1], ("sync",))
+        self.window.done(state(job="sync", **shown, accounts={"spotify": "ready", "tidal": "ready", "youtube": "setup"}))
+        self.assertFalse(find().isEnabled())
+
     def test_country(self):
         self.give()
         page = self.window.pages["Settings"][0]

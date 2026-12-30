@@ -449,7 +449,8 @@ class PlaylistsPage(Page):
             for service in NAMES:
                 box = Switch(LABELS[service])
                 box.setChecked(service in synced[1])
-                box.setEnabled(service in found or service in synced[1])
+                box.setEnabled(service in synced[1] or self.state["accounts"][service] == "ready")
+                box.setToolTip("" if box.isEnabled() else f"Connect {LABELS[service]} in Accounts first")
                 box.clicked.connect(lambda on, s=service: self.switch_service(s, on))
                 self.services_row.addWidget(box)
         self.show_songs()
@@ -460,7 +461,23 @@ class PlaylistsPage(Page):
         if len(services) < 2:
             QMessageBox.information(self, settings.APP_NAME, "A playlist needs at least two services to stay in sync.")
             return self.show_detail()
+        if on and service not in self.everywhere().get(self.key(name), (name, {}))[1]:
+            return self.extend(name, service)
         self.save({**playlist_settings(self.state["config"]), name: services})
+
+    def extend(self, name, service):
+        """Copies a synced playlist to a service that does not have it yet"""
+        songs = max((r["count"] for r in self.state["overview"] if r["playlist"] == name), default=0)
+        text = (f"Copy {name} to {LABELS[service]}?\n\nThe app makes a private playlist with this name there and copies "
+                f"{count(songs, 'song')} to it.")
+        if service == "youtube":
+            per_day = max(1, self.state["config"]["youtube_searches_per_day"] - 10)
+            text += (f"\n\nThis uses about one YouTube search for each song, and about {per_day} are allowed a day. "
+                     f"It will take about {count(max(1, -(-songs // per_day)), 'day')}.")
+        if QMessageBox.question(self, settings.APP_NAME, text) == QMessageBox.Yes:
+            self.app.start("add_service", name, service, then="sync")
+        else:
+            self.show_detail()
 
     def copy_all(self):
         name = self.synced()[self.key(self.current)][0]
@@ -1079,7 +1096,8 @@ class Window(QMainWindow):
             "playlists": "Loading your playlists...", "songs": "Loading songs...", "remove": "Removing...",
             "approve": "Adding...", "import_open": "Reading your files...", "import_match": "Looking up songs...",
             "import_create": "Creating the playlist...", "folders": "Scanning your folders...",
-            "import_publish": "Adding songs..."}
+            "import_publish": "Adding songs...",
+            "add_service": "Creating the playlist..."}
 
     def __init__(self, tray=True):
         super().__init__()
@@ -1319,7 +1337,7 @@ class Window(QMainWindow):
             return "Stopped. Press Continue to look up the rest." if result.get("stopped") else "All songs were looked up."
         if job in ("folders", "import_publish"):
             return f"{count(result['published'], 'song')} added from this computer."
-        if job == "import_create" and result.get("public"):
+        if job in ("import_create", "add_service") and result.get("public"):
             return f"Playlist created, but it may be public on {', '.join(result['public'])}. You can change that there."
         if job == "import_create":
             return (f"Playlist created with {count(result['created'], 'song')}. "

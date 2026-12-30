@@ -280,6 +280,20 @@ class Jobs:
         config["playlists"] = with_playlist(config, data["name"], data["services"])
         settings.save_config(config)
 
+    def _add_service(self, engine, result, name, service_name):
+        """Extends a synced playlist to one more service, making the playlist there when needed"""
+        service, wanted = engine.services[service_name], name.strip().casefold()
+        if not any(p["name"].strip().casefold() == wanted for p in service.playlists()):
+            number = service.create(name)
+            if not engine._try(service, lambda: service.ensure_private(number)):
+                result["public"] = [service.label]
+            Imports(engine)._wait_until_listed({service_name: service}, {service_name: number})
+        engine.storage.allow_fill(name)
+        config = settings.load_config(create=True)
+        services = [s for s in SERVICES if s in engine.playlists.get(name, []) or s == service_name]
+        config["playlists"] = with_playlist(config, name, services)
+        settings.save_config(config)
+
     def _configure(self, engine, result, values):
         config = settings.load_config(create=True)
         config.update(values)

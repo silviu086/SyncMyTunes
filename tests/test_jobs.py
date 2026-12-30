@@ -112,6 +112,22 @@ class Background(unittest.TestCase):
         self.assertEqual([storage.db.execute(f"select count(*) from {t}").fetchone()[0] for t in ("events", "searches")], [0, 0])
         storage.close()
 
+    def test_extend_a_playlist_to_another_service(self):
+        self.connect("spotify", "tidal", "youtube")
+        self.jobs.run("configure", {"playlists": ["Other", {"name": "Mix", "services": ["spotify", "tidal"]}]})
+        youtube, made = SERVICES["youtube"], []
+        listing = lambda self: [{"id": "P", "name": n, "count": 0, "marker": "1"} for n in made]
+        with mock.patch.object(youtube, "playlists", listing), \
+                mock.patch.object(youtube, "create", lambda self, name: made.append(name) or "P"):
+            for _ in range(2):  # the second time the playlist is already there
+                state = self.jobs.run("add_service", "Mix", "youtube")
+                self.assertEqual((state["error"], made, state["config"]["playlists"]), (None, ["Mix"], ["Other", "Mix"]))
+        with mock.patch.object(youtube, "playlists", side_effect=SyncError("no internet")):
+            self.jobs.run("configure", {"playlists": [{"name": "Mix", "services": ["spotify", "tidal"]}]})
+            state = self.jobs.run("add_service", "Mix", "youtube")
+        self.assertEqual((state["error"], state["config"]["playlists"]),
+                         ("no internet", [{"name": "Mix", "services": ["spotify", "tidal"]}]))
+
     def test_google_client_file(self):
         downloads = self.home / "Downloads"
         downloads.mkdir()

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.1 (not released yet)
+
+- A synced playlist can be extended to a service that does not have it: switch the service on
+  and the app makes the playlist there, after asking you.
+
 ## 0.2.0 (30 December 2026)
 
 The first public release.
