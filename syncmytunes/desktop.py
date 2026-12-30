@@ -6,15 +6,15 @@ import traceback
 import webbrowser
 from datetime import datetime
 
-from PySide6.QtCore import QObject, Qt, QThread, QTime, QTimer, Signal, Slot
-from PySide6.QtGui import QAction, QColor, QGuiApplication
+from PySide6.QtCore import QLocale, QObject, Qt, QThread, QTime, QTimer, Signal, Slot
+from PySide6.QtGui import QAction, QColor, QCursor, QGuiApplication
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
     QApplication, QBoxLayout, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMainWindow, QMenu,
     QMessageBox, QProgressBar, QScrollArea, QStackedWidget, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTimeEdit,
     QVBoxLayout, QWidget)
 
-from . import jobs, preview, settings, theme
+from . import __version__, jobs, preview, settings, theme
 from .engine import format_duration, playlist_settings
 from .services import SERVICES, SyncError
 from .theme import (
@@ -1024,6 +1024,12 @@ class SettingsPage(Page):
                 box.addItem(text, minutes)
             box.activated.connect(self.save)
         self.login.clicked.connect(self.save_login)
+        self.country = QLineEdit()
+        self.country.setAccessibleName("Country, as a two letter code")
+        self.country.setMaxLength(2)
+        self.country.setFixedWidth(56)
+        self.country.setAlignment(Qt.AlignCenter)
+        self.country.editingFinished.connect(self.save)
         self.limits = QVBoxLayout()
 
         def setting(text, note, *widgets):
@@ -1033,7 +1039,8 @@ class SettingsPage(Page):
             setting("Sync once a day", "Copies the sure matches between the services. A missed sync runs when the computer is on again.",
                     self.automatic),
             setting("Time", "When the daily sync starts", self.time),
-            setting("Look for changes", "Only tells you what you added or removed on the services. Uses almost none of the limits.", self.check)))
+            setting("Look for changes", "Only tells you what you added or removed on the services. Uses almost none of the limits.", self.check),
+            setting("Country", "Two letters, for example US or RO. Songs are looked up in this country's catalogue.", self.country)))
         self.section(body, "This computer")
         body.addWidget(group(setting("Scan watched folders", "Finds new files and adds the sure matches to their playlists. "
                                      "Also done before the daily sync.", self.folders), setting("Start with the computer", "Opens in the background, next to the clock", self.login)))
@@ -1042,6 +1049,8 @@ class SettingsPage(Page):
         body.addWidget(label("YouTube searches are used only when songs are copied from Spotify or Tidal to YouTube. "
                              "They start again in the morning in Europe. Spotify and Tidal do not publish their limits.",
                              "small", True))
+        body.addSpacing(10)
+        body.addWidget(label(f"{settings.APP_NAME} {__version__}", "small"))
 
     def show_state(self, state):
         config = state["config"]
@@ -1053,6 +1062,8 @@ class SettingsPage(Page):
             if box.findData(minutes) < 0:
                 box.addItem(f"Every {minutes} minutes", minutes)
             box.setCurrentIndex(box.findData(minutes))
+        if not self.country.hasFocus():
+            self.country.setText(config["country"])
         self.login.setChecked(settings.starts_with_computer())
         clear(self.limits)
         rows = []
@@ -1069,7 +1080,11 @@ class SettingsPage(Page):
         self.saved = self.values()
 
     def values(self):
-        return {"automatic_sync": self.automatic.isChecked(), "sync_time": self.time.time().toString("HH:mm"),
+        code = self.country.text().strip().upper()
+        if not (len(code) == 2 and code.isascii() and code.isalpha()):
+            code = self.app.state["config"]["country"]
+            self.country.setText(code)
+        return {"country": code, "automatic_sync": self.automatic.isChecked(), "sync_time": self.time.time().toString("HH:mm"),
                 "check_minutes": self.check.currentData(), "folder_minutes": self.folders.currentData()}
 
     def save(self, *_):
@@ -1083,6 +1098,43 @@ class SettingsPage(Page):
         except OSError as error:
             self.app.notice(f"Could not change this: {error}", "bad")
         self.login.setChecked(settings.starts_with_computer())
+
+
+class MenuGuard(QObject):
+    """Opens the tray menu on Windows and makes sure that it closes again.
+
+    Windows only tells a menu about clicks elsewhere when its program is in the
+    foreground, which is not always granted. So the mouse is watched while it is open.
+    """
+
+    def __init__(self, menu):
+        super().__init__(menu)
+        self.menu, self.was_in_front = menu, False
+        self.clock = QTimer(self)
+        self.clock.setInterval(40)
+        self.clock.timeout.connect(self.look)
+        menu.aboutToHide.connect(self.clock.stop)
+
+    def open(self):
+        import ctypes
+        self.menu.popup(QCursor.pos())
+        ctypes.windll.user32.SetForegroundWindow(int(self.menu.winId()))
+        self.was_in_front = False
+        self.clock.start()
+
+    def look(self):
+        import ctypes
+        user32, owner = ctypes.windll.user32, ctypes.c_ulong()
+        pressed = any(user32.GetAsyncKeyState(key) & 0x8000 for key in (1, 2, 4))  # left, right, middle button
+        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(owner))
+        self.judge(pressed, QCursor.pos(), owner.value == QApplication.applicationPid())
+
+    def judge(self, pressed, position, in_front):
+        """Closes the menu after a click outside it or when another program came to the front"""
+        left = self.was_in_front and not in_front
+        self.was_in_front |= in_front
+        if left or (pressed and not self.menu.geometry().contains(position)):
+            self.menu.close()
 
 
 # ---------------------------------------------------------------- the window
@@ -1212,11 +1264,19 @@ class Window(QMainWindow):
         self.tray_menu.addAction("Check for changes", lambda: self.start("check"))
         self.tray_menu.addSeparator()
         self.tray_menu.addAction("Quit", self.quit)
-        self.tray.setContextMenu(self.tray_menu)
-        self.tray.activated.connect(lambda why: self.bring_up() if why in (
-            QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) and sys.platform != "darwin" else None)
+        if sys.platform == "win32":
+            self.menu_guard = MenuGuard(self.tray_menu)
+        else:
+            self.tray.setContextMenu(self.tray_menu)
+        self.tray.activated.connect(self.tray_clicked)
         self.tray.messageClicked.connect(self.bring_up)
         self.tray.show()
+
+    def tray_clicked(self, why):
+        if why == QSystemTrayIcon.Context and sys.platform == "win32":
+            self.menu_guard.open()
+        elif why in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) and sys.platform != "darwin":
+            self.bring_up()
 
     # --- looks
     def apply_style(self):
@@ -1474,6 +1534,13 @@ def main():
     server.setSocketOptions(QLocalServer.UserAccessOption)
     server.listen(channel)
 
+    if "--copy-from" in sys.argv[:-1]:  # used once, when moving from another copy of the app
+        try:
+            settings.copy_from(sys.argv[sys.argv.index("--copy-from") + 1])
+        except (SyncError, OSError) as error:
+            QMessageBox.warning(None, settings.APP_NAME, str(error))
+    territory = QLocale.territoryToCode(QLocale.system().territory())
+    settings.set_default_country(territory)
     window = Window()
     server.newConnection.connect(lambda: (server.nextPendingConnection(), window.bring_up()))
     if not window.tray:

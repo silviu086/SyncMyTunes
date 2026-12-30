@@ -9,6 +9,8 @@ from unittest import mock
 from syncmytunes import jobs, settings
 from syncmytunes.services import SERVICES, ReconnectNeeded, SyncError
 
+HOME = settings.home  # the tests below replace it
+
 
 def at(day, hour, minute=0):
     return datetime(2026, 5, day, hour, minute)
@@ -97,6 +99,23 @@ class Background(unittest.TestCase):
         self.assertEqual(self.jobs.run("google_file", good)["accounts"]["youtube"], "disconnected")
         with self.assertRaises(SyncError):
             settings.install_google_client(settings.load_config(), downloads / "client_secret_1.json")
+
+    def test_copy_from_another_copy(self):
+        self.jobs.run("configure", {"country": "RO"})
+        new = self.home / "new"
+        with mock.patch.object(settings, "home", lambda: new):
+            settings.copy_from(self.home)
+            self.assertEqual(settings.load_config()["country"], "RO")
+            self.assertTrue((new / "data" / "sync.db").exists())
+            for folder in (self.home, self.home / "nothing"):  # never overwrites; needs settings to copy
+                with self.assertRaises(SyncError):
+                    settings.copy_from(folder)
+
+    def test_packaged_app_keeps_its_data_in_a_personal_folder(self):
+        with mock.patch.object(settings.sys, "frozen", True, create=True), \
+                mock.patch.object(settings.sys, "platform", "win32"), mock.patch.dict("os.environ", {"APPDATA": "C:/Roaming"}):
+            self.assertEqual(HOME(), Path("C:/Roaming/SyncMyTunes"))
+            self.assertEqual(settings.start_command()[1:], ["--hidden"])
 
     def test_only_one_run_at_a_time(self):
         with jobs.single_run(settings.load_config()):

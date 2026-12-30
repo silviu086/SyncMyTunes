@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 
 from .matching import SURE, choose, search_text
-from .services import SyncError, make_track, request
+from .services import CERTIFICATES, SyncError, make_track, request
 
 API = "https://api.deezer.com"
 LENGTH = 30  # seconds
@@ -47,7 +47,7 @@ def download(url):
     if parts.scheme != "https" or not host.endswith((".dzcdn.net", ".deezer.com")):
         raise SyncError("the preview has an unexpected address")
     try:
-        with urllib.request.urlopen(url, timeout=20) as response:
+        with urllib.request.urlopen(url, timeout=20, context=CERTIFICATES) as response:
             data = response.read(MAX_BYTES + 1)
     except OSError as error:
         raise SyncError(f"the preview could not be loaded: {error}")

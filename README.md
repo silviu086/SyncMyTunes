@@ -1,116 +1,228 @@
 # SyncMyTunes
 
-Add a song to a playlist on Spotify, Tidal or YouTube, and it appears in the
-playlist with the same name on the other two.
+Keep your playlists the same on **Spotify**, **Tidal** and **YouTube**. Add a song on
+one of them and it appears in the playlist with the same name on the others. You can
+also turn the music on your computer into streaming playlists.
 
-**Status:** early version. Ready-made installers will come later.
+It is a desktop app for Windows and macOS. It runs on your own computer, with your own
+accounts: there is no server and nothing to pay.
 
-## What it does
+![Home](docs/home.png)
 
-- Finds the same song by ISRC (Spotify and Tidal) or by artist and title.
-- Adds sure matches by itself and asks you about unsure ones.
-- Never swaps a song for a karaoke, cover or instrumental version. Remixes, live
-  and acoustic versions are treated as different songs.
-- Accepts another length of the same song, preferring the closest one.
-- **Never removes anything by itself.** If you remove a song from one service, it is
-  not put back there and stays on the others. You can then choose to remove it
-  everywhere (`removals`, `remove`) or keep it (`keep`).
-- Shows what changed since the last check, without using up search limits.
-- Only touches the playlists listed in `config.json`.
+## Features
 
-It does not download or upload music.
+**Streaming**
 
-## Requirements
+- Syncs the playlists you choose between two or three services, once a day or when you
+  press a button.
+- Finds the same song by its recording code (ISRC) or by artist, title and length.
+  Remixes, live and acoustic versions count as different songs, and a karaoke or cover
+  version never replaces the original.
+- Asks you when it is not sure, with 30 second previews to compare.
+- Shows what you added or removed since the last check.
+- Never removes a song by itself. When you remove one from a service, you choose whether
+  to remove it from the others too.
+- Copies large collections in the background, day by day, within the services' limits.
 
-- Python 3.10 or newer on Windows or macOS.
-- The desktop app needs Qt: `pip install -r requirements-app.txt`. The command line needs nothing else.
-- Your own developer app on each service (see below).
+**Music on this computer**
 
-## Desktop app
+- Makes a playlist from a folder or a playlist file (`.m3u`, `.m3u8`). You see what was
+  found and tick the songs you want before anything is created.
+- Watches folders: new files are looked up and added to their playlist by themselves.
+- Only reads your files. They are never changed, uploaded or downloaded.
 
-```
-python app.pyw
-```
+**App**
 
-It lives in the system tray (the menu bar on macOS), looks for changes every 30
-minutes and syncs once a day. **Accounts** walks you through the setup below, step by
-step. On Windows, keep the Qt environment in a short path: very long folder names stop
-Qt from starting.
+- Lives in the system tray, with a light and a dark look.
+- Walks you through connecting each account.
 
-### Music on this computer
+![Import](docs/import.png)
 
-**Local music** makes a playlist from a folder or a `.m3u`/`.m3u8` file. Songs are looked
-up on Spotify first, then on Tidal, and you see the result before anything is created.
-Turn on **Watch** for a folder and its new files are added to the playlist by
-themselves. Deleting a file changes nothing online. Files are only read: the artist,
-title, length and ISRC are used, and the music itself is never uploaded.
+## What you need
 
-## Setup from the command line
+- Windows 10 or 11, or macOS 14 or newer. *So far it has only been tested on Windows.*
+- [Python](https://www.python.org/downloads/) 3.10 or newer.
+- Accounts on at least two of the services. **Spotify needs Premium**, because Spotify
+  asks for it from anyone who makes a developer app.
+- About 15 minutes for the first setup.
 
-1. Copy `config.example.json` to `config.json` and list your playlists. Each one
-   must already exist, with the same name, on all three services.
-2. **Spotify:** create an app at <https://developer.spotify.com/dashboard> with the
-   redirect URI `http://127.0.0.1:8000/callback` and the Web API. Put its Client ID
-   in `config.json`.
-3. **Tidal:** create an app at <https://developer.tidal.com> with the same redirect
-   URI and the scopes `playlists.read`, `playlists.write` and `search.read`. Put its
-   Client ID in `config.json`.
-4. **YouTube:** in <https://console.cloud.google.com> create a project, enable
-   *YouTube Data API v3*, add yourself as a test user, and create an OAuth client of
-   type *Desktop app*. Save its JSON file as `google.json` in the secrets folder
-   (`secrets_dir`, by default `~/.syncmytunes`).
-5. Sign in to each account:
+Ready-made installers, which need no Python, are planned.
 
-   ```
-   python sync.py connect spotify
-   python sync.py connect tidal
-   python sync.py connect youtube
-   ```
+## Install
 
-## Use
+Get the project with `git clone`, or with **Code > Download ZIP** and unpack it. Then open
+a terminal in the project folder.
 
-```
-python sync.py sync             # dry run: shows what would be added
-python sync.py sync --add       # adds the sure matches
-python sync.py approvals        # lists the unsure matches
-python sync.py approve 3        # or: reject 3
-python sync.py check            # what you added or removed since the last check
-python sync.py status           # state of every playlist, from memory
+**Windows (PowerShell)**
+
+```powershell
+py -m venv "$HOME\syncmytunes-env"
+& "$HOME\syncmytunes-env\Scripts\python.exe" -m pip install -r requirements-app.txt
+& "$HOME\syncmytunes-env\Scripts\pythonw.exe" app.pyw
 ```
 
-## Large collections
+Keep the environment in a short path like the one above. In very long paths Windows
+cannot load Qt.
 
-Songs you add after a playlist is set up are all copied. From what was already in it, a
-normal run copies at most `max_adds_per_run` songs to each service. To copy whole
-existing playlists, allow it once with `python sync.py sync --add --fill`. Later
-runs continue where the last one stopped, and new songs always go first.
+**macOS**
 
-YouTube allows about 100 searches a day, so 10,000 songs take months. The queue goes on
-by itself every day. Searches are used only for copying *to* YouTube: songs you add on
-YouTube reach the others without them. You can leave
-YouTube out of a playlist in `config.json`:
-
-```json
-"playlists": ["New music", {"name": "Everything", "services": ["spotify", "tidal"]}]
+```sh
+python3 -m venv ~/syncmytunes-env
+~/syncmytunes-env/bin/pip install -r requirements-app.txt
+~/syncmytunes-env/bin/python app.pyw
 ```
 
-Run `python sync.py` to see every command.
+Next time only the last line is needed. To have the app start with the computer, switch
+that on in **Settings**.
 
-## Privacy
+## Connect your accounts
 
-When you press play on a song, its ISRC or its artist and title are sent to Deezer to
-find a 30 second preview. Everything else stays between your computer and your own
-accounts. Tokens are kept in the secrets folder and the
-history in `data/`. Never share or commit either of them, or `config.json`.
+The services limit how much each developer app may do, so everyone uses their own free
+one. You make it once for each service. Open **Accounts** in the app: it shows these same
+steps, opens the right pages and gives you buttons to copy the values.
 
-## Limits
+> Only a **Client ID** is ever pasted into the app. Never share a Client Secret, the
+> Google file or a password with anyone.
 
-- YouTube allows a limited number of searches a day. Songs over the limit wait until
-  the next day (`youtube_searches_per_day`).
-- Spotify asks you to sign in again every six months.
+### Spotify
 
-## Tests
+1. Open the [Spotify dashboard](https://developer.spotify.com/dashboard) and press
+   **Create app**.
+2. App name: `SyncMyTunes`. The description can be anything.
+3. Redirect URI: `http://127.0.0.1:8000/callback`, then press **Add**.
+   `localhost` does not work here.
+4. Tick **Web API**, accept the terms and save.
+5. Copy the **Client ID** into the app and press **Save and sign in**.
+
+### Tidal
+
+1. Open the [Tidal developer dashboard](https://developer.tidal.com/dashboard), sign in
+   and create an app.
+2. Redirect URI: `http://127.0.0.1:8000/callback`
+3. Scopes: `playlists.read`, `playlists.write` and `search.read`. Save.
+4. Copy the **Client ID** into the app and press **Save and sign in**.
+
+### YouTube
+
+Use the Google account that has your playlists.
+
+1. [Create a project](https://console.cloud.google.com/projectcreate) in Google Cloud.
+2. Turn on the
+   [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com).
+3. Set up the [consent screen](https://console.cloud.google.com/auth/audience): choose
+   **External**, then add your own address under **Test users**.
+4. [Create a client](https://console.cloud.google.com/auth/clients/create) of type
+   **Desktop app** and download its JSON file.
+5. In the app press **Find it and sign in**. It looks for the file in your Downloads
+   folder; **Choose file** lets you pick it yourself.
+6. Google warns that the app is not verified. That is expected, as it is your own app:
+   choose **Advanced** and continue.
+
+## First steps
+
+1. Check in **Settings** that **Country** is yours. Songs are looked up in that catalogue.
+2. Make an empty playlist, for example `New music`, on every service you connected.
+3. Open **Playlists**, press **Refresh list** and switch **Sync** on for it. A playlist
+   can be synced when at least two services have one with that name.
+4. Add a song to it on any service and press **Sync now**.
+5. Look in **To review** for songs the app was not sure about.
+
+For the music on your computer, open **Local music**, choose a folder, check the result
+and press **Create playlist**. Then switch on **Watch** to keep it up to date. Start with a
+small folder.
+
+## Good to know
+
+- **YouTube is the slow one.** Google allows about 100 searches a day, and each song copied
+  *to* YouTube needs one. The rest waits in a queue and continues every day. Songs you add
+  *on* YouTube reach the others without using it, so new music is best added there first.
+- **Existing playlists** are copied a few songs at a time. Open the playlist and press
+  **Copy everything** to allow the whole of it.
+- **A new playlist may not show up at once.** Reopen the Tidal or Spotify app to see it.
+- **Closing the window** leaves the app running next to the clock. Use **Quit** in the
+  menu of its icon to stop it.
+
+## Problems
+
+| What you see | What to do |
+|---|---|
+| Google: `Error 403: access_denied` | Add your address under **Test users**, wait a minute and sign in again. |
+| `INVALID_CLIENT` or a redirect error | The Redirect URI must be exactly `http://127.0.0.1:8000/callback`. |
+| "port 8000 is used by another program" | Close that program. Or change `port` in `config.json` and the Redirect URI at Spotify and Tidal. |
+| "no Qt platform plugin could be initialized" | The environment is in a path that is too long. Create it in a short one, as shown above. |
+| "sign in needed" | Open **Accounts** and press **Sign in**. Spotify asks for this every six months; Google may ask weekly while your project is in *Testing*. |
+| A song is "not found" | It may be missing there, or have another title. Files need a name like `Artist - Title`, or artist and title tags. |
+
+## Your data
+
+Everything stays on your computer:
+
+| What | Where |
+|---|---|
+| Settings | `config.json` |
+| History, matches and what is waiting | `data/` |
+| Sign-ins and the Google file | `.syncmytunes` in your user folder (`secrets_dir` in the settings) |
+
+Git ignores the first two. Never share any of them. When you press play, the song's
+recording code or its artist and title are sent to Deezer to find a preview. Everything
+else goes only to the services you connected.
+
+## Command line
+
+The app is all you need, but every sync task also works from a terminal, without Qt.
+Copy `config.example.json` to `config.json` and fill it in first, then:
+
+```
+python sync.py connect spotify    sign in (or tidal, youtube)
+python sync.py sync               show what would be added
+python sync.py sync --add         add it
+python sync.py                    list every command
+```
+
+## Build a stand-alone app
+
+This makes an app with Python and Qt inside, for people who do not want to install
+anything else. Build on the system the app is for: Windows on Windows, macOS on a Mac.
+Use the environment from [Install](#install):
+
+```
+python -m pip install -r requirements-app.txt -r packaging/requirements-build.txt
+python packaging/build.py
+```
+
+The result is in `build/`:
+
+- **Windows:** an installer when [Inno Setup 6](https://jrsoftware.org/isinfo.php) is
+  installed, otherwise a `.zip`. It installs for the current user, without an
+  administrator password.
+- **macOS:** a `.dmg`. Drag the app to Applications.
+
+If Windows complains about long paths, set `SYNCMYTUNES_BUILD` to a short folder first,
+such as `C:\smt-build`. The apps are not signed yet, so the first start shows a warning.
+On Windows choose **More info > Run anyway**. On macOS allow the app in **System Settings >
+Privacy & Security**.
+
+The stand-alone app keeps its settings and history in `%APPDATA%\SyncMyTunes` on Windows
+and in `~/Library/Application Support/SyncMyTunes` on macOS. To bring those of a copy you
+already use, close that copy and start the new app once with `--copy-from <its folder>`.
+
+## For developers
 
 ```
 python -m unittest discover -s tests -t .
 ```
+
+The tests use simulated services and never touch your accounts. The window tests are
+skipped when Qt is not installed.
+
+| File in `syncmytunes/` | What it does |
+|---|---|
+| `matching.py` | decides whether two songs are the same |
+| `services.py` | talks to Spotify, Tidal and YouTube |
+| `engine.py` | finds changes and syncs playlists |
+| `importer.py`, `library.py` | read local music and make playlists from it |
+| `storage.py` | remembers everything, in SQLite |
+| `jobs.py`, `settings.py` | background work, schedule and settings |
+| `desktop.py`, `theme.py`, `preview.py` | the window, its look and the previews |
+
+SyncMyTunes is not made or endorsed by Spotify, Tidal, YouTube or Deezer.

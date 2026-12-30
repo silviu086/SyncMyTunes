@@ -10,6 +10,7 @@ import math
 import os
 import re
 import secrets
+import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -18,6 +19,8 @@ import webbrowser
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+
+from . import __version__
 
 
 class SyncError(Exception):
@@ -39,6 +42,18 @@ class ReconnectNeeded(SyncError):
 
 # ---------------------------------------------------------------- HTTP
 
+def _certificates():
+    """Python on macOS does not know the system's certificates; certifi brings its own."""
+    try:
+        import certifi
+    except ImportError:
+        return None
+    return ssl.create_default_context(cafile=certifi.where())
+
+
+CERTIFICATES = _certificates()
+
+
 def request(url, form=None, headers=None, attempts=4, body=None, method=None):
     """GET, or POST when there is form data or a body (bytes). Returns (status, json)."""
     if form is not None:
@@ -46,10 +61,10 @@ def request(url, form=None, headers=None, attempts=4, body=None, method=None):
     for attempt in range(attempts):
         req = urllib.request.Request(url, data=body, headers=dict(headers or {}), method=method)
         req.add_header("Accept", "application/json, application/vnd.api+json")
-        req.add_header("User-Agent", "syncmytunes/0.1")
+        req.add_header("User-Agent", f"SyncMyTunes/{__version__}")
         wait = 2 ** attempt
         try:
-            with urllib.request.urlopen(req, timeout=30) as response:
+            with urllib.request.urlopen(req, timeout=30, context=CERTIFICATES) as response:
                 return response.status, json.loads(response.read() or b"{}")
         except urllib.error.HTTPError as error:
             with error:

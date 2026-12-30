@@ -2,7 +2,10 @@
 import json
 import os
 import plistlib
+import shutil
+import sqlite3
 import sys
+from contextlib import closing
 from pathlib import Path
 
 from .services import SyncError
@@ -54,12 +57,34 @@ def load_config(create=False):
     return {**DEFAULTS, **saved}
 
 
+def set_default_country(code):
+    """Used until the user chooses one: the country of the computer's language settings"""
+    if len(code) == 2 and code.isalpha():
+        DEFAULTS["country"] = code.upper()
+
+
 def save_config(config):
     path = config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(config, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(temporary, path)
+
+
+def copy_from(folder):
+    """Brings the settings and history of another copy of the app, only when this one has none"""
+    source, target = Path(folder), home()
+    if not (source / "config.json").is_file():
+        raise SyncError(f"there are no settings in {folder}")
+    if config_path().exists():
+        raise SyncError("this copy of the app already has its own settings")
+    if (source / "data" / "sync.db").is_file():
+        (target / "data").mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(source / "data" / "sync.db")) as old, \
+                closing(sqlite3.connect(target / "data" / "sync.db")) as new:
+            old.backup(new)
+    target.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source / "config.json", config_path())
 
 
 def secrets_dir(config):

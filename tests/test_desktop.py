@@ -8,8 +8,8 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
-    from PySide6.QtCore import Qt
-    from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QPushButton
 except ImportError:
     raise unittest.SkipTest("PySide6 is not installed")
 
@@ -247,6 +247,32 @@ class DesktopTests(unittest.TestCase):
         last = view.visualRect(box.model().index(box.count() - 1, 0))
         self.assertTrue(view.viewport().rect().contains(last))
         box.hidePopup()
+
+    def test_tray_menu_closes(self):
+        menu = QMenu()
+        menu.addAction("One")
+        guard = desktop.MenuGuard(menu)
+        inside = QPoint(105, 105)
+        for steps, open_after in (([(True, inside, True)], True), ([(True, QPoint(700, 500), False)], False),
+                                  ([(False, inside, False)], True), ([(False, inside, True), (False, inside, False)], False)):
+            menu.popup(QPoint(100, 100))
+            guard.was_in_front = False
+            for step in steps:
+                guard.judge(*step)
+            self.assertEqual(menu.isVisible(), open_after)
+            menu.close()
+
+    def test_country(self):
+        self.give()
+        page = self.window.pages["Settings"][0]
+        for typed, expected in (("ro", "RO"), ("1x", None)):
+            page.country.setText(typed)
+            page.country.editingFinished.emit()
+            if expected:
+                self.assertEqual((self.sent[-1][0], self.sent[-1][1]["country"]), ("configure", expected))
+                self.sent.clear()
+            else:
+                self.assertEqual(page.country.text(), "US")
 
     def test_client_id_is_checked_then_signs_in(self):
         self.give(accounts={"spotify": "setup", "tidal": "ready", "youtube": "ready"})
