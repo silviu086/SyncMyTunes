@@ -109,9 +109,10 @@ class Imports:
             progress(done, total)
         return True
 
-    def pick(self, number, position, chosen):
-        self.db.execute("update import_items set chosen=? where import_id=? and position=? and match is not null "
-                        "and added=0", (int(chosen), number, position))
+    def pick(self, number, positions, chosen):
+        with self.storage.transaction():
+            self.db.executemany("update import_items set chosen=? where import_id=? and position=? "
+                                "and match is not null and added=0", [(int(chosen), number, p) for p in positions])
 
     def watch(self, number, on):
         data = self.get(number)

@@ -68,6 +68,11 @@ def due(now, config, last_sync, last_try, last_check, queue=False):
     return None
 
 
+def folders_due(now, config, last_scan):
+    """Is it time to look for new files in the watched folders?"""
+    return bool(config["folder_minutes"]) and now.timestamp() - (last_scan or 0) >= config["folder_minutes"] * 60
+
+
 # ---------------------------------------------------------------- jobs
 
 class Jobs:
@@ -117,6 +122,7 @@ class Jobs:
                 "searches": searches, "units": units, "requests": storage.requests_today(),
                 "paused": {name: storage.paused_until(name) for name in SERVICES}, "last_sync": last, "last_try": storage.get_state("last_try"),
                 "last_check": storage.get_state("last_check"),
+                "last_folders": storage.get_state("last_folders"),
                 "imports": Imports(engine).recent(), "next_sync": next_sync(now, config, planned_from).timestamp(),
                 "planned_from": planned_from,
                 "remote_playlists": self.remote_playlists}
@@ -227,10 +233,8 @@ class Jobs:
             number, lambda done, total: self.write(f"Looking up songs: {done} of {total}"))
         result["import"] = imports.get(number)
 
-    def _import_pick(self, engine, result, number, position, chosen):
-        imports = Imports(engine)
-        imports.pick(number, position, chosen)
-        result["import"] = imports.get(number)
+    def _import_pick(self, engine, result, number, positions, chosen):
+        Imports(engine).pick(number, positions, chosen)
 
     def _import_publish(self, engine, result, number):
         imports = Imports(engine)
@@ -245,6 +249,7 @@ class Jobs:
     def _folders(self, engine, result):
         """Looks for new music in every watched folder and adds it to its playlist"""
         self.cancel.clear()
+        engine.storage.set_state("last_folders", time.time())
         imports, result["published"] = Imports(engine, self.cancel.is_set), 0
         for number in imports.watched():
             name = imports.get(number)["name"]

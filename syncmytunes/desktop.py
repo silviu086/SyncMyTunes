@@ -10,7 +10,7 @@ from PySide6.QtCore import QObject, Qt, QThread, QTime, QTimer, Signal, Slot
 from PySide6.QtGui import QAction, QColor, QGuiApplication
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMainWindow, QMenu,
+    QApplication, QBoxLayout, QButtonGroup, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLineEdit, QMainWindow, QMenu,
     QMessageBox, QProgressBar, QScrollArea, QStackedWidget, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTimeEdit,
     QVBoxLayout, QWidget)
 
@@ -24,6 +24,8 @@ NAMES = list(SERVICES)
 LABELS = {name: service.label for name, service in SERVICES.items()}
 LINKS = {"spotify": "https://open.spotify.com/track/", "tidal": "https://tidal.com/track/",
          "youtube": "https://www.youtube.com/watch?v="}
+PLAYLIST_LINKS = {"spotify": "https://open.spotify.com/playlist/", "tidal": "https://listen.tidal.com/playlist/",
+                  "youtube": "https://www.youtube.com/playlist?list="}
 REDIRECT = "http://127.0.0.1:{port}/callback"
 SONG_STATES = {"waiting": "Waiting", "unsure": "To review", "missing": "Not found", "long": "Skipped: DJ set",
                "failed": "Refused", "removed": "Removed by you", "kept": "Removed by you"}
@@ -233,22 +235,14 @@ class Page(QWidget):
         self.build()
 
     def scroll(self):
-        """A scrolling column, kept to a comfortable width"""
+        """A scrolling column that follows the width of the window"""
         area, inside = QScrollArea(), QWidget()
         inside.setObjectName("scroll")
         area.setWidgetResizable(True)
         area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         area.setWidget(inside)
-        wide = QHBoxLayout(inside)
-        wide.setContentsMargins(0, 0, 4, 0)
-        holder = QWidget()
-        holder.setObjectName("scroll")
-        holder.setMaximumWidth(780)
-        wide.setSpacing(0)
-        wide.addWidget(holder, 1000)
-        wide.addStretch(1)
-        layout = QVBoxLayout(holder)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout = QVBoxLayout(inside)
+        layout.setContentsMargins(0, 0, 6, 0)
         layout.setSpacing(8)
         layout.setAlignment(Qt.AlignTop)
         self.outer.addWidget(area, 1)
@@ -269,15 +263,32 @@ class Page(QWidget):
 
 class HomePage(Page):
     title = "Home"
+    TWO_COLUMNS = 960  # page width from which the recent changes sit beside the rest
 
     def build(self):
-        self.body = self.scroll()
+        body = self.scroll()
+        self.top = QVBoxLayout()
+        body.addLayout(self.top)
+        body.addSpacing(10)
+        self.columns = QBoxLayout(QBoxLayout.TopToBottom)
+        self.columns.setSpacing(18)
+        body.addLayout(self.columns)
+        self.body, self.side = QVBoxLayout(), QVBoxLayout()
+        for part, stretch in ((self.body, 3), (self.side, 2)):
+            part.setSpacing(8)
+            part.setAlignment(Qt.AlignTop)
+            self.columns.addLayout(part, stretch)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.columns.setDirection(QBoxLayout.LeftToRight if self.width() >= self.TWO_COLUMNS else QBoxLayout.TopToBottom)
 
     def show_state(self, state):
         headline, detail, status = self.app.summary()
-        clear(self.body)
+        for part in (self.top, self.body, self.side):
+            clear(part)
         glyph, colour = {"good": ("check", "#1F9D55"), "warn": ("alert", "#D98200"), "bad": ("alert", "#D93025")}[status]
-        self.body.addLayout(row(Tile(colour, glyph=glyph, size=46),
+        self.top.addLayout(row(Tile(colour, glyph=glyph, size=46),
                                 column(label(headline, "big"), label(detail, "soft", True)), spacing=14))
         self.section(self.body, "Accounts")
         rows = []
@@ -311,11 +322,11 @@ class HomePage(Page):
                                       None, button("Open", lambda: self.app.open_page("Local music")))))
         self.section(self.body, "Copying to YouTube")
         self.body.addWidget(youtube_limit(state))
-        self.section(self.body, "Recent changes")
+        self.section(self.side, "Recent changes")
         if state["events"]:
-            self.body.addWidget(group(*(event_row(e, day=True) for e in state["events"][:8]), padding=7))
+            self.side.addWidget(group(*(event_row(e, day=True) for e in state["events"][:10]), padding=7))
         else:
-            self.body.addWidget(group(label("Songs you add or remove will show up here.", "soft")))
+            self.side.addWidget(group(label("Songs you add or remove will show up here.", "soft")))
 
 
 def youtube_limit(state):
@@ -577,7 +588,7 @@ class ImportPage(Page):
                "waiting": ("Waiting", "soft")}
 
     def build(self):
-        self.data, self.state, self.shown = None, None, []
+        self.data, self.state, self.shown, self.linked = None, None, [], {}
         self.setAcceptDrops(True)
         self.stack = QStackedWidget()
         self.start_view, self.result_view = QWidget(), QWidget()
@@ -628,16 +639,21 @@ class ImportPage(Page):
         fix_width(self.table, 4, 76)
         self.table.cellClicked.connect(self.clicked)
         self.table.cellActivated.connect(self.clicked)
+        header = self.table.horizontalHeader()
+        header.setSectionsClickable(True)
+        header.sectionClicked.connect(lambda x: self.include_all() if x == 4 else None)
+        self.table.horizontalHeaderItem(4).setToolTip("Click to tick or untick every song in the list below")
         back = button("", self.back, "round", "Back to Local music", "back")
         back.setFixedSize(28, 28)
         layout = QVBoxLayout(self.result_view)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(12)
         layout.addLayout(row(back, self.name, None, self.continue_button, self.create_button))
-        layout.addLayout(row(self.filter, self.summary, None))
+        self.links = QHBoxLayout()
+        layout.addLayout(row(self.filter, self.summary, None, self.links))
         layout.addWidget(self.table, 1)
-        layout.addWidget(label("Click a song's Include column to add it or leave it out. Nothing is created until you "
-                               "press Create playlist.", "small", True))
+        layout.addWidget(label("Tick the songs you want, or click Include to tick the whole list. Nothing is created "
+                               "until you press Create playlist.", "small", True))
         self.app.player.changed.connect(self.mark_playing)
 
     # --- choosing
@@ -695,9 +711,20 @@ class ImportPage(Page):
         if x == 0:
             self.app.player.toggle(item["match"] or item["song"])
         elif x == 4 and item["match"] and not item["added"]:
-            item["chosen"] = int(not item["chosen"])
-            self.show_items()
-            self.app.start("import_pick", self.data["id"], item["position"], bool(item["chosen"]))
+            self.include([item], not item["chosen"])
+
+    def include_all(self):
+        """Ticks every listed song, or unticks them when all are ticked already"""
+        items = [i for i in self.shown if i["match"] and not i["added"]]
+        if items:
+            self.include(items, not all(i["chosen"] for i in items))
+
+    def include(self, items, on):
+        for item in items:
+            item["chosen"] = int(on)
+        self.show_ticks()
+        self.set_buttons()
+        self.app.start("import_pick", self.data["id"], tuple(i["position"] for i in items), on)
 
     def show_state(self, state):
         self.state = state
@@ -734,9 +761,7 @@ class ImportPage(Page):
                           button("Forget", lambda n=number: self.app.start("import_forget", n), "link",
                                  "Takes it off this list. The playlist and your files stay as they are.")]
                 rows.append(row(*items))
-            scan = button("Scan now", lambda: self.app.start("folders", then_sync=True))
-            scan.setEnabled(any(i["watch"] for i in state["imports"]))
-            self.recent.addLayout(row(label("Your folders and files", "heading"), None, scan))
+            self.section(self.recent, "Your folders and files")
             self.recent.addWidget(group(*rows, padding=9))
         if state.get("import"):
             fresh = not self.data or self.data["id"] != state["import"]["id"]
@@ -760,6 +785,12 @@ class ImportPage(Page):
             self.continue_button.setVisible(waiting and not busy)
             self.name.setEnabled(not self.data["done"] and not self.data["created"])
             left = self.left()
+            if self.data["created"] != self.linked:
+                self.linked = dict(self.data["created"])
+                clear(self.links)
+                for service, number in self.linked.items():
+                    self.links.addWidget(button(f"Open in {LABELS[service]}", lambda u=PLAYLIST_LINKS[service] + number:
+                                                webbrowser.open(u), "link"))
             self.create_button.setText(f"Add {count(left, 'song')}" if self.data["done"] and left else
                                        "Created" if self.data["done"] else "Create playlist")
             self.create_button.setEnabled(not busy and left > 0 and bool(self.name.text().strip())
@@ -775,14 +806,23 @@ class ImportPage(Page):
                 continue
             match = item["match"]
             self.shown.append(item)
-            include = ("", None, "") if not match else ("\u2713", "good", "Included") if item["chosen"] \
-                else ("Add", "accent", "Left out; click to include it")
-            include = ("\u2713", "soft", "Already in the playlist") if item["added"] else include
             tip = f"{text}: {item['reasons']}" if item["reasons"] else text
             rows.append(["", song(item["song"]), song(match) if match else ("\u2013", "soft", "Nothing found"),
-                         (f"{text}, {LABELS[item['service']]}" if match else text, colour, tip), include])
+                         (f"{text}, {LABELS[item['service']]}" if match else text, colour, tip), ""])
         fill_table(self.table, rows)
         self.mark_playing()
+        self.show_ticks()
+
+    def show_ticks(self):
+        for y, item in enumerate(self.shown):
+            if not item["match"]:
+                continue
+            cell, on = self.table.item(y, 4), bool(item["chosen"] or item["added"])
+            cell.setCheckState(Qt.Checked if on else Qt.Unchecked)
+            cell.setFlags(Qt.ItemIsSelectable | (Qt.NoItemFlags if item["added"] else Qt.ItemIsEnabled))
+            tip = "Already in the playlist" if item["added"] else "Included" if on else "Left out"
+            cell.setToolTip(tip)
+            cell.setData(Qt.AccessibleTextRole, tip)
         items = self.data["items"]
         number = lambda status: sum(i["status"] == status for i in items)
         self.summary.setText(f"{sum(i['chosen'] for i in items)} of {len(items)} included. {number('unsure')} not sure, "
@@ -975,25 +1015,28 @@ class SettingsPage(Page):
         self.time.setAccessibleName("Time of the daily sync")
         self.automatic.clicked.connect(self.save)
         self.time.editingFinished.connect(self.save)
-        self.check = Combo()
-        self.check.setAccessibleName("How often to look for changes")
-        for minutes, text in ((0, "Never"), (15, "Every 15 minutes"), (30, "Every 30 minutes"), (60, "Every hour"),
-                              (180, "Every 3 hours")):
-            self.check.addItem(text, minutes)
-        self.check.activated.connect(self.save)
+        self.check, self.folders = Combo(), Combo()
+        self.check.setAccessibleName("How often to look for changes on the services")
+        self.folders.setAccessibleName("How often to scan the watched folders")
+        for box in (self.check, self.folders):
+            for minutes, text in ((0, "Never"), (15, "Every 15 minutes"), (30, "Every 30 minutes"), (60, "Every hour"),
+                                  (180, "Every 3 hours")):
+                box.addItem(text, minutes)
+            box.activated.connect(self.save)
         self.login.clicked.connect(self.save_login)
         self.limits = QVBoxLayout()
 
         def setting(text, note, *widgets):
             return row(column(label(text), label(note, "small", True), spacing=0), *widgets)
-        self.section(body, "Sync")
+        self.section(body, "Streaming")
         body.addWidget(group(
-            setting("Sync once a day", "Adds the sure matches by itself. A missed sync runs when the computer is on again.",
+            setting("Sync once a day", "Copies the sure matches between the services. A missed sync runs when the computer is on again.",
                     self.automatic),
             setting("Time", "When the daily sync starts", self.time),
-            setting("Look for changes", "Only tells you what you added or removed. Uses almost none of the limits.", self.check)))
-        self.section(body, "Computer")
-        body.addWidget(group(setting("Start with the computer", "Opens in the background, next to the clock", self.login)))
+            setting("Look for changes", "Only tells you what you added or removed on the services. Uses almost none of the limits.", self.check)))
+        self.section(body, "This computer")
+        body.addWidget(group(setting("Scan watched folders", "Finds new files and adds the sure matches to their playlists. "
+                                     "Also done before the daily sync.", self.folders), setting("Start with the computer", "Opens in the background, next to the clock", self.login)))
         self.section(body, "Service limits today")
         body.addLayout(self.limits)
         body.addWidget(label("YouTube searches are used only when songs are copied from Spotify or Tidal to YouTube. "
@@ -1006,9 +1049,10 @@ class SettingsPage(Page):
         self.time.setEnabled(config["automatic_sync"])
         if not self.time.hasFocus():
             self.time.setTime(QTime.fromString(config["sync_time"], "HH:mm"))
-        if self.check.findData(config["check_minutes"]) < 0:
-            self.check.addItem(f"Every {config['check_minutes']} minutes", config["check_minutes"])
-        self.check.setCurrentIndex(self.check.findData(config["check_minutes"]))
+        for box, minutes in ((self.check, config["check_minutes"]), (self.folders, config["folder_minutes"])):
+            if box.findData(minutes) < 0:
+                box.addItem(f"Every {minutes} minutes", minutes)
+            box.setCurrentIndex(box.findData(minutes))
         self.login.setChecked(settings.starts_with_computer())
         clear(self.limits)
         rows = []
@@ -1026,7 +1070,7 @@ class SettingsPage(Page):
 
     def values(self):
         return {"automatic_sync": self.automatic.isChecked(), "sync_time": self.time.time().toString("HH:mm"),
-                "check_minutes": self.check.currentData()}
+                "check_minutes": self.check.currentData(), "folder_minutes": self.folders.currentData()}
 
     def save(self, *_):
         if self.values() != self.saved:
@@ -1067,6 +1111,7 @@ class Window(QMainWindow):
         self.build_tray(tray)
         hints.colorSchemeChanged.connect(lambda: self.apply_style())
         self.open_page("Home")
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setFocus()
 
         self.thread = QThread()
@@ -1104,6 +1149,7 @@ class Window(QMainWindow):
             link = button(name, lambda n=name: self.open_page(n), "nav")
             link.setIcon(icon(name, "accent"))
             link.setCheckable(True)
+            link.setFocusPolicy(Qt.TabFocus)  # the focus ring is only for the keyboard
             self.links.addButton(link)
             menu.addWidget(link)
             self.pages[name] = page, link
@@ -1121,7 +1167,9 @@ class Window(QMainWindow):
         self.cancel = button("Cancel", self.cancel_sign_in)
         self.check_button = button("Check", lambda: self.start("check"),
                                    tip="Shows what you added or removed. It does not search or add anything.")
-        self.sync_button = button(" Sync now", lambda: self.start("sync"), "main", glyph="sync")
+        self.sync_button = button(" Sync now", self.sync_now, "main", glyph="sync")
+        self.scan_button = button(" Scan folders", lambda: self.start("folders", then_sync=True), "main", glyph="sync",
+                                  tip="Looks for new music in the folders you watch and adds it to their playlists")
         toolbar = QFrame()
         toolbar.setObjectName("toolbar")
         inside = QHBoxLayout(toolbar)
@@ -1130,7 +1178,7 @@ class Window(QMainWindow):
         self.progress.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         inside.addWidget(self.page_title)
         inside.addWidget(self.progress, 1)
-        inside.addLayout(row(self.cancel, self.check_button, self.sync_button, spacing=8))
+        inside.addLayout(row(self.cancel, self.check_button, self.sync_button, self.scan_button, spacing=8))
         self.cancel.hide()
 
         content = QWidget()
@@ -1160,7 +1208,7 @@ class Window(QMainWindow):
         self.tray_menu.addAction(self.tray_status)
         self.tray_menu.addSeparator()
         self.tray_menu.addAction("Open SyncMyTunes", self.bring_up)
-        self.tray_sync = self.tray_menu.addAction("Sync now", lambda: self.start("sync"))
+        self.tray_sync = self.tray_menu.addAction("Sync now", lambda: self.sync_now(everything=True))
         self.tray_menu.addAction("Check for changes", lambda: self.start("check"))
         self.tray_menu.addSeparator()
         self.tray_menu.addAction("Quit", self.quit)
@@ -1176,7 +1224,8 @@ class Window(QMainWindow):
         QApplication.instance().setStyleSheet(theme.style())
         for name, (_, link) in self.pages.items():
             link.setIcon(icon(name, "accent"))
-        self.sync_button.setIcon(icon("sync", "on_accent", 16))
+        for each in (self.sync_button, self.scan_button):
+            each.setIcon(icon("sync", "on_accent", 16))
         if self.state:
             self.show_state()
 
@@ -1185,6 +1234,13 @@ class Window(QMainWindow):
         self.stack.setCurrentWidget(page)
         self.page_title.setText(name)
         link.setChecked(True)
+        # The buttons above belong to the page: everything on Home, streaming or folders on their own pages.
+        streaming = name in ("Home", "Playlists", "To review")
+        self.check_button.setVisible(streaming)
+        self.sync_button.setVisible(streaming)
+        self.scan_button.setVisible(name == "Local music")
+        self.sync_button.setToolTip("Scans your folders and syncs your playlists" if name == "Home" else
+                                    "Syncs your playlists between the services")
         if name == "Playlists" and self.state and self.state["remote_playlists"] is None \
                 and "ready" in self.state["accounts"].values():
             self.start("playlists")
@@ -1207,6 +1263,17 @@ class Window(QMainWindow):
         if (job, args) not in [(j, a) for j, a, _ in self.queue] and (job != self.busy or args):
             self.queue.append((job, args, follow))
         self.next()
+
+    def watching(self):
+        return bool(self.state) and any(i["watch"] for i in self.state["imports"])
+
+    def sync_now(self, everything=None):
+        """On Home and in the tray: folders and playlists. On the streaming pages: only playlists."""
+        if everything is None:
+            everything = self.page_title.text() == "Home"
+        if everything and self.watching():
+            self.start("folders")
+        self.start("sync")
 
     def connect(self, name):
         self.start("connect", name)
@@ -1261,7 +1328,8 @@ class Window(QMainWindow):
         if job in ("folders", "import_publish"):
             return f"{count(result['published'], 'song')} added from this computer."
         if job == "import_create":
-            return f"Playlist created with {count(result['created'], 'song')}."
+            return (f"Playlist created with {count(result['created'], 'song')}. "
+                    "If a service does not show it yet, reopen that app.")
         return {"connect": "Connected.", "remove": "Removed.", "approve": "Added."}.get(job, "")
 
     def tell(self, job, result, before):
@@ -1290,8 +1358,9 @@ class Window(QMainWindow):
         if self.state and not self.busy and "ready" in self.state["accounts"].values():
             job = jobs.due(datetime.now(), self.state["config"], self.state["planned_from"], self.state["last_try"],
                            self.state["last_check"], self.state["queue"])
-            if job and any(i["watch"] for i in self.state["imports"]):
-                self.start("folders", then_sync=job == "check" and self.state["config"]["automatic_sync"])
+            scan = jobs.folders_due(datetime.now(), self.state["config"], self.state["last_folders"])
+            if self.watching() and (scan or job == "sync"):
+                self.start("folders", then_sync=job != "sync" and self.state["config"]["automatic_sync"])
             if job and playlist_settings(self.state["config"]):
                 self.start(job)
 
@@ -1330,6 +1399,7 @@ class Window(QMainWindow):
         free = self.busy not in ("sync", "check") and bool(self.state and self.state["config"]["playlists"])
         self.sync_button.setEnabled(free)
         self.check_button.setEnabled(free)
+        self.scan_button.setEnabled(self.watching() and self.busy != "folders")
         self.pages["Local music"][0].set_buttons()
         if self.tray:
             self.tray_sync.setEnabled(free)

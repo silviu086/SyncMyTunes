@@ -55,6 +55,14 @@ class LocalFiles(unittest.TestCase):
         self.assertEqual([(s["artists"], s["title"], s["duration"]) for s in songs],
                          [(["Ștefan"], "Cântec", 211), (["Gone"], "Song", None)])
 
+    def test_video_words_at_the_end_are_dropped(self):
+        names = {"AMI - Ador, Ador  Official Music Video": "Ador, Ador", "Andia - Inimi  Official Video": "Inimi",
+                 "Andra - Acasa (Official Video)": "Acasa", "X - Y [Videoclip Oficial]": "Y",
+                 "X - Video Killed the Radio Star": "Video Killed the Radio Star", "X - Official": "Official"}
+        for name in names:
+            self.put(f"v/{name}.mp3")
+        self.assertEqual({s["title"] for s in library.collect(self.root / "v")[1]}, set(names.values()))
+
     def test_nothing_to_import(self):
         self.put("empty/readme.txt")
         for path in ("empty", "empty/readme.txt", "nowhere"):
@@ -115,8 +123,8 @@ class ImportTests(unittest.TestCase):
 
     def test_create_then_sync(self):
         number = self.matched()
-        self.imports.pick(number, 3, True)
-        self.imports.pick(number, 4, True)  # not found: cannot be chosen
+        self.imports.pick(number, [3], True)
+        self.imports.pick(number, [4], True)  # not found: cannot be chosen
         self.assertEqual(self.imports.create(number, " Party "), 4)
         self.assertEqual((self.sp.made, self.sp.writes, self.ti.writes), (["Party"], ["s1", "s2", "s4"], ["t3"]))
         with self.assertRaises(SyncError):
@@ -166,7 +174,7 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(len(self.sp.requests), searches)
         info, = self.imports.recent()
         self.assertEqual((info["added"], info["unsure"], info["gone"], info["folder"]), (3, 1, 1, True))
-        self.imports.pick(number, 3, True)  # the unsure one, approved later
+        self.imports.pick(number, [3], True)  # the unsure one, approved later
         self.assertEqual(self.imports.publish(number), 1)
         folder.rename(self.root / "Unplugged")
         self.assertEqual(self.imports.update(number), 0)

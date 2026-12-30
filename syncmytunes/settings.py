@@ -22,6 +22,7 @@ DEFAULTS = {
     "automatic_sync": True,
     "sync_time": "05:00",
     "check_minutes": 30,
+    "folder_minutes": 30,
 }
 
 

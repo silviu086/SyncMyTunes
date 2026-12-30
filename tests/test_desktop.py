@@ -8,6 +8,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 try:
+    from PySide6.QtCore import Qt
     from PySide6.QtWidgets import QApplication, QMessageBox, QPushButton
 except ImportError:
     raise unittest.SkipTest("PySide6 is not installed")
@@ -28,7 +29,7 @@ def state(**changes):
                "track": track(n)} for n, (k, w) in enumerate([("added", "you"), ("added", "app"), ("removed", "you")])]
     return {"job": "refresh", "error": None, "changes": [], "added": 0, "problems": 0,
             "config": {**settings.DEFAULTS, "playlists": ["New music"]}, "accounts": dict.fromkeys(desktop.NAMES, "ready"),
-            "overview": rows, "events": events, "searches": 3, "units": 40, "queue": False, "requests": {"spotify": 41, "tidal": 1}, "paused": {}, "last_sync": time.time(), "last_try": None, "imports": [], "planned_from": time.time(),
+            "overview": rows, "events": events, "searches": 3, "units": 40, "queue": False, "requests": {"spotify": 41, "tidal": 1}, "paused": {}, "last_sync": time.time(), "last_try": None, "last_folders": time.time(), "imports": [], "planned_from": time.time(),
             "last_check": time.time(), "next_sync": time.time() + 9999,
             "pending": [{"id": 7, "playlist": "New music", "service": "youtube", "track": track(1, "Someone"),
                          "reasons": "unofficial channel", "yours": track(1)}],
@@ -81,6 +82,52 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(self.window.sync_button.isEnabled())
         self.window.done(state(job="sync", added=2))
         self.assertIn("2 songs added", self.window.progress.text())
+
+    def test_buttons_belong_to_the_page(self):
+        folder = {"id": 3, "name": "Local", "source": "C:/Music", "folder": True, "done": 1, "watch": 1, "scanned": None,
+                  "problem": None, "total": 3, "waiting": 0, "chosen": 1, "added": 1, "gone": 0, "unsure": 0, "missing": 0}
+        self.give(imports=[folder])
+        w = self.window
+        shown = {}
+        for page in w.pages:
+            w.open_page(page)
+            shown[page] = [not b.isHidden() for b in (w.check_button, w.sync_button, w.scan_button)]
+        streaming, local, none = [True, True, False], [False, False, True], [False] * 3
+        self.assertEqual(shown, {"Home": streaming, "Playlists": streaming, "To review": streaming, "Local music": local,
+                                 "Activity": none, "Accounts": none, "Settings": none})
+        w.open_page("Playlists")
+        w.sync_button.click()
+        self.assertEqual(self.sent, [("sync",)])
+        w.done(state(job="sync", imports=[folder]))
+        w.open_page("Home")
+        w.sync_button.click()
+        self.assertEqual(self.sent[-1], ("folders",))
+        w.done(state(job="folders", published=0, imports=[folder]))
+        self.assertEqual(self.sent[-1], ("sync",))
+
+    def test_folders_are_scanned_on_their_own_schedule(self):
+        folder = {"id": 3, "name": "Local", "source": "C:/Music", "folder": True, "done": 1, "watch": 1, "scanned": None,
+                  "problem": None, "total": 3, "waiting": 0, "chosen": 1, "added": 1, "gone": 0, "unsure": 0, "missing": 0}
+        hour_ago, now = time.time() - 3600, time.time()
+        for last, watch, config, expected in ((hour_ago, 1, {}, [("folders",)]), (now, 1, {}, []), (hour_ago, 0, {}, []),
+                                              (hour_ago, 1, {"folder_minutes": 0}, [])):
+            changed = state(last_folders=last, imports=[{**folder, "watch": watch}])
+            changed["config"].update(config, automatic_sync=False)
+            self.give(**{k: changed[k] for k in ("last_folders", "imports", "config")})
+            self.window.tick()
+            self.assertEqual(self.sent, expected)
+            if self.sent:
+                self.window.done({**changed, "published": 0})
+
+    def test_home_uses_a_wide_window(self):
+        self.give()
+        home = self.window.pages["Home"][0]
+        for width, side_by_side in ((900, False), (1600, True)):
+            self.window.resize(width, 700)
+            self.qt.processEvents()
+            left, right = home.body.geometry(), home.side.geometry()
+            self.assertEqual(right.left() > left.right(), side_by_side)
+            self.assertGreater(right.right(), home.width() - 60)
 
     def test_review(self):
         self.give()
@@ -157,8 +204,17 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(page.create_button.isEnabled())
         page.clicked(2, 4)  # nothing was found: cannot be included
         page.clicked(1, 4)
-        self.assertEqual(self.sent[-1], ("import_pick", 3, 1, True))
+        self.assertEqual(self.sent[-1], ("import_pick", 3, (1,), True))
         self.window.done(state(job="import_pick", imports=listed, **{"import": data}))
+        ticks = lambda: [page.table.item(y, 4).data(Qt.CheckStateRole) for y in range(3)]
+        self.assertEqual([t and Qt.CheckState(t) for t in ticks()], [Qt.Checked, Qt.Checked, None])
+        page.include_all()  # all are ticked: unticks them
+        self.assertEqual(self.sent[-1], ("import_pick", 3, (0, 1), False))
+        self.window.done(state(job="import_pick", imports=listed))
+        self.assertFalse(page.create_button.isEnabled())
+        page.include_all()
+        self.window.done(state(job="import_pick", imports=listed))
+        self.assertTrue(page.create_button.isEnabled())
         with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.No):
             page.create()
         self.assertEqual(self.sent[-1][0], "import_pick")
@@ -167,6 +223,11 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(self.sent[-1], ("import_create", 3, "Local"))
         self.window.done(state(job="import_create", created=2, imports=listed, **{"import": {**data, "done": 1}}))
         self.assertEqual(self.sent[-1], ("sync",))
+        page.data["created"] = {"tidal": "abc"}
+        page.set_buttons()
+        with mock.patch.object(desktop.webbrowser, "open") as opened:
+            self.click("Local music", "Open in Tidal")
+        opened.assert_called_once_with("https://listen.tidal.com/playlist/abc")
         self.window.done(state(job="sync", imports=[{**listed[0], "done": 1}]))
         switch = next(b for b in page.start_view.findChildren(Switch) if b.text() == "Watch" and not b.isHidden())
         switch.click()

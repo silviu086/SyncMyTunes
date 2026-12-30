@@ -15,6 +15,9 @@ from .services import SyncError, make_track
 AUDIO = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma", ".aif", ".aiff", ".ape", ".dsf"}
 PLAYLISTS = {".m3u", ".m3u8"}
 MAX_SONGS = 5000
+# What video sites leave at the end of a title: 'Song Official Music Video', 'Song (Videoclip Oficial)'
+VIDEO = re.compile(r"\s+[(\[]?\s*(official\s+(music\s+|lyrics?\s+)?(video|audio|visuali[sz]er)|(lyrics?|music)\s+video|"
+                   r"video\s*clip(\s+oficial)?|(clip|video)\s+oficial|oficial\s+video)\b\W*$", re.I)
 ADVERT = re.compile(r"www\.|https?:|\.(com|net|org|ro|info)\b", re.I)
 
 
@@ -185,6 +188,7 @@ def _song(key, text, path=None):
             artist, title = tag_artist, tag_title
         elif numbered:  # '12 - Artist - Title'
             artist, title = split_title(title)
+    title = VIDEO.sub("", title.strip()) or title
     return make_track(key, title.strip(), [artist.strip()] if artist else [], tags.get("duration"), tags.get("isrc"))
 
 

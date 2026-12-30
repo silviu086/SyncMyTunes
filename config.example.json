@@ -13,5 +13,6 @@
   "tidal_client_id": "",
   "automatic_sync": true,
   "sync_time": "05:00",
-  "check_minutes": 30
+  "check_minutes": 30,
+  "folder_minutes": 30
 }
