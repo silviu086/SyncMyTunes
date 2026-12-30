@@ -1,11 +1,17 @@
 {
-  "playlists": ["My synced playlist"],
+  "playlists": [
+    "My synced playlist"
+  ],
   "secrets_dir": "~/.syncmytunes",
   "google_client_file": "google.json",
   "port": 8000,
   "country": "US",
   "youtube_searches_per_day": 90,
+  "youtube_units_per_day": 9000,
   "max_adds_per_run": 20,
   "spotify_client_id": "",
-  "tidal_client_id": ""
+  "tidal_client_id": "",
+  "automatic_sync": true,
+  "sync_time": "05:00",
+  "check_minutes": 30
 }

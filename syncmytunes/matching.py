@@ -2,6 +2,7 @@
 import re
 import unicodedata
 from difflib import SequenceMatcher
+from functools import lru_cache
 
 SURE, UNSURE, MISSING = "sure", "unsure", "missing"
 
@@ -63,15 +64,18 @@ def _version_info(segment):
         variants.discard("remix")
     words = set()
     if "remix" in variants:
-        words = set(cleaned.split()) - {"remix", "rmx", "mix", "edit", "the", "by", "extended", "version"}
+        words = set(cleaned.split()) - {"remix", "rmx", "mix", "edit", "the", "by", "extended", "version", "trap", "festival"}
     return variants, words, bool(variants) or cleaned != text
 
 
 def parse(track):
-    """Track -> artists, clean title, title without brackets, variants, remixer words."""
-    title = DASHES.sub("-", track["title"])
-    artists = list(track.get("artists") or [])
-    channel = track.get("channel")
+    """Track -> artists, clean title, title without brackets, variants, remixer words. Do not modify."""
+    return _parse(track["title"], tuple(track.get("artists") or ()), track.get("channel"))
+
+
+@lru_cache(maxsize=100_000)
+def _parse(title, artists, channel):
+    title, artists = DASHES.sub("-", title), list(artists)
     variants, remixers = set(), set()
 
     def note(found):
@@ -159,6 +163,8 @@ def compare(source, target):
     changed = a["variants"] ^ b["variants"]
     if changed & NEVER_REPLACE:
         return MISSING, 0, ["karaoke, cover or instrumental"]
+    if a["remixers"] and b["remixers"] and not a["remixers"] & b["remixers"]:
+        return MISSING, 0, ["remix by someone else"]
     if "cover" in a["variants"]:  # the same cover means the same performer
         performer = compact(source.get("channel") or " ".join(source["artists"]))
         others = map(compact, [target["channel"]] if target.get("channel") else target["artists"])

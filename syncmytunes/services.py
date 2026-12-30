@@ -1,11 +1,12 @@
-"""Spotify, TIDAL and YouTube clients: sign in, read playlists, search, add a track.
+"""Spotify, TIDAL and YouTube clients: sign in, read playlists, search, add and remove tracks.
 
-Adding a track to a playlist is the only change this module can make.
-There is no code that removes anything.
+Adding and removing playlist tracks are the only changes this module can make.
+Removing is used only when the user asks for it.
 """
 import base64
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -14,12 +15,22 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import webbrowser
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 
 class SyncError(Exception):
     """A problem described in words the user can act on."""
+    refused = False  # True when the service rejected this particular request
+
+
+class QuotaExceeded(SyncError):
+    """The service wants no more requests for a while."""
+
+    def __init__(self, wait):
+        super().__init__(f"limit reached, try again in {math.ceil(wait / 60)} minutes")
+        self.wait = wait
 
 
 class ReconnectNeeded(SyncError):
@@ -28,12 +39,12 @@ class ReconnectNeeded(SyncError):
 
 # ---------------------------------------------------------------- HTTP
 
-def request(url, form=None, headers=None, attempts=4, body=None):
+def request(url, form=None, headers=None, attempts=4, body=None, method=None):
     """GET, or POST when there is form data or a body (bytes). Returns (status, json)."""
     if form is not None:
         body = urllib.parse.urlencode(form).encode()
     for attempt in range(attempts):
-        req = urllib.request.Request(url, data=body, headers=dict(headers or {}))
+        req = urllib.request.Request(url, data=body, headers=dict(headers or {}), method=method)
         req.add_header("Accept", "application/json, application/vnd.api+json")
         req.add_header("User-Agent", "syncmytunes/0.1")
         wait = 2 ** attempt
@@ -43,19 +54,21 @@ def request(url, form=None, headers=None, attempts=4, body=None):
         except urllib.error.HTTPError as error:
             with error:
                 text = error.read()
-            if (error.code == 429 or error.code >= 500) and attempt < attempts - 1:
-                try:
-                    wait = int(error.headers.get("Retry-After") or wait)
-                except ValueError:
-                    pass
-                if wait > 60:
-                    raise SyncError(f"the service asks for a pause of {wait} seconds; try again later")
-                time.sleep(wait)
-                continue
             try:
-                return error.code, json.loads(text)
+                data = json.loads(text)
             except ValueError:
-                return error.code, {}
+                data = {}
+            try:
+                wait = int(error.headers.get("Retry-After") or wait)
+            except ValueError:
+                pass
+            last = attempt == attempts - 1
+            if error.code == 429 and (last or wait > 60 or b"QUOTA_EXCEEDED" in text):
+                raise QuotaExceeded(max(wait, 60))
+            if (error.code == 429 or error.code >= 500) and not last:
+                time.sleep(min(wait, 60))
+                continue
+            return error.code, data
         except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
             if attempt == attempts - 1:
                 raise SyncError(f"cannot reach {urllib.parse.urlsplit(url).netloc}: "
@@ -113,7 +126,7 @@ class TokenStore:
 
 # ---------------------------------------------------------------- sign in
 
-def wait_for_code(port, state, open_page, limit=300):
+def wait_for_code(port, state, open_page, limit=300, cancelled=lambda: False):
     """Run a local server, open the sign-in page and return the authorization code."""
     result = {}
 
@@ -146,10 +159,12 @@ def wait_for_code(port, state, open_page, limit=300):
         server.timeout = 1
         open_page()
         deadline = time.monotonic() + limit
-        while not result and time.monotonic() < deadline:
+        while not result and not cancelled() and time.monotonic() < deadline:
             server.handle_request()
     finally:
         server.server_close()
+    if not result and cancelled():
+        raise SyncError("sign-in was cancelled")
     if not result:
         raise SyncError("no answer within 5 minutes; run the command again")
     if "error" in result:
@@ -161,6 +176,11 @@ class Service:
     name = label = authorize_url = token_url = api = scopes = ""
     callback_path = "/callback"
     authorize_extra = {}
+    isrc_batch = 0  # how many ISRCs fit in one request; 0: no ISRC search
+    add_batch = 1   # how many tracks can be added in one request
+    counted = staticmethod(lambda: None)  # called for every API request
+    cancelled = staticmethod(lambda: False)  # lets the app stop waiting for a sign-in
+    meter = staticmethod(lambda searches=0, units=0: None)  # told about the use of limited services
 
     def __init__(self, config, tokens):
         self.config, self.tokens = config, tokens
@@ -184,7 +204,7 @@ class Service:
             print(f"Opening the {self.label} page in your browser. If it does not appear, copy this address:\n{url}\n")
             webbrowser.open(url)
 
-        code = wait_for_code(self.config["port"], state, open_page)
+        code = wait_for_code(self.config["port"], state, open_page, cancelled=self.cancelled)
         self._fetch_token({"grant_type": "authorization_code", "code": code, "redirect_uri": redirect,
                            "client_id": client_id, "code_verifier": verifier, **extra},
                           {"connected": int(time.time()), "scopes": self.scopes})
@@ -221,26 +241,36 @@ class Service:
         if params:
             url += "?" + urllib.parse.urlencode(params)
         for force_refresh in (False, True):
+            self.counted()
             status, data = request(url, headers={"Authorization": "Bearer " + self.access_token(force_refresh)})
             if status != 401:
                 break
         if status == 401:
             raise ReconnectNeeded("the connection is no longer accepted.")
         if status != 200:
+            self._check_quota(status, data)
             raise SyncError(f"{error_message(data) or 'error'} (status {status})")
         return data
 
-    def post(self, path, payload, content_type="application/json", headers=None, **params):
-        """Authenticated POST. Never retried: a retry could add the track twice."""
+    def _check_quota(self, status, data):
+        """Hook for services that report a spent quota in their own way."""
+
+    def send(self, method, path, payload=None, content_type="application/json", headers=None, **params):
+        """Authenticated change. Never retried: a retry could add a track twice."""
         if (self.tokens.load().get(self.name) or {}).get("scopes") != self.scopes:
-            raise ReconnectNeeded("connect again to allow adding tracks.")
+            raise ReconnectNeeded("connect again to allow changing playlists.")
         url = self.api + path + ("?" + urllib.parse.urlencode(params) if params else "")
-        status, data = request(url, body=json.dumps(payload).encode(), attempts=1, headers={
+        body = None if payload is None else json.dumps(payload).encode()
+        self.counted()
+        status, data = request(url, body=body, attempts=1, method=method, headers={
             "Authorization": "Bearer " + self.access_token(), "Content-Type": content_type, **(headers or {})})
         if status == 401:
             raise ReconnectNeeded("the connection is no longer accepted.")
-        if status not in (200, 201):
-            raise SyncError(f"could not add the track: {error_message(data) or 'error'} (status {status})")
+        if status not in (200, 201, 204):
+            self._check_quota(status, data)
+            error = SyncError(f"the change was not accepted: {error_message(data) or 'error'} (status {status})")
+            error.refused = status in (400, 404, 409, 422)
+            raise error
         return data
 
 
@@ -250,6 +280,7 @@ def make_track(id, title, artists, duration, isrc=None, added=None, channel=None
             "isrc": isrc, "added": added, "channel": channel}
 
 
+DAY = 86400
 UNAVAILABLE = ("Private video", "Deleted video", "(unavailable)")
 
 
@@ -261,6 +292,7 @@ class Spotify(Service):
     token_url = "https://accounts.spotify.com/api/token"
     api = "https://api.spotify.com/v1"
     scopes = "playlist-read-private playlist-read-collaborative playlist-modify-private playlist-modify-public"
+    isrc_batch, add_batch = 1, 100
 
     def _items(self, path, **params):
         page = self.get(path, **params)
@@ -271,10 +303,11 @@ class Spotify(Service):
             page = self.get(page["next"])
 
     def playlists(self):
-        return [{"id": p["id"], "name": p["name"], "count": (p.get("items") or p.get("tracks") or {}).get("total")}
+        return [{"id": p["id"], "name": p["name"], "count": (p.get("items") or p.get("tracks") or {}).get("total"),
+                 "marker": p.get("snapshot_id")}
                 for p in self._items("/me/playlists", limit=50) if p]
 
-    def tracks(self, playlist_id):
+    def tracks(self, playlist_id, known_durations=None):
         result = []
         for entry in self._items(f"/playlists/{playlist_id}/items", limit=100):
             track = entry.get("item") or entry.get("track")
@@ -292,11 +325,20 @@ class Spotify(Service):
         data = self.get("/search", q=text, type="track", limit=10)
         return [self._track(t) for t in (data.get("tracks") or {}).get("items") or [] if t]
 
-    def search_isrc(self, isrc):
-        return [t for t in self.search("isrc:" + isrc) if t["isrc"] == isrc]
+    def search_isrcs(self, codes):
+        """{isrc: [tracks]}"""
+        return {code: [t for t in self.search("isrc:" + code) if t["isrc"] == code] for code in codes}
 
-    def add(self, playlist_id, track_id):
-        self.post(f"/playlists/{playlist_id}/items", {"uris": [f"spotify:track:{track_id}"]})
+    def add(self, playlist_id, track_ids):
+        self.send("POST", f"/playlists/{playlist_id}/items", {"uris": [f"spotify:track:{i}" for i in track_ids]})
+
+    def create(self, name):
+        """Makes a private playlist and returns its id"""
+        return self.send("POST", "/me/playlists", {"name": name, "public": False})["id"]
+
+    def remove(self, playlist_id, track_ids):
+        self.send("DELETE", f"/playlists/{playlist_id}/items",
+                  {"items": [{"uri": f"spotify:track:{i}"} for i in track_ids]})
 
 
 class Tidal(Service):
@@ -305,6 +347,7 @@ class Tidal(Service):
     token_url = "https://auth.tidal.com/v1/oauth2/token"
     api = "https://openapi.tidal.com/v2"
     scopes = "playlists.read playlists.write search.read"
+    isrc_batch, add_batch = 20, 50
 
     def _pages(self, path, **params):
         page = self.get(path, countryCode=self.config["country"], **params)
@@ -320,10 +363,11 @@ class Tidal(Service):
         return {(x["type"], x["id"]): x for x in page.get("included") or []}
 
     def playlists(self):
-        return [{"id": p["id"], "name": p["attributes"]["name"], "count": p["attributes"].get("numberOfItems")}
+        return [{"id": p["id"], "name": p["attributes"]["name"], "count": p["attributes"].get("numberOfItems"),
+                 "marker": p["attributes"].get("lastModifiedAt")}
                 for page in self._pages("/playlists", **{"filter[owners.id]": "me"}) for p in page.get("data") or []]
 
-    def tracks(self, playlist_id):
+    def tracks(self, playlist_id, known_durations=None):
         result = []
         for page in self._pages(f"/playlists/{playlist_id}/relationships/items", include="items,items.artists"):
             included = self._included(page)
@@ -352,16 +396,34 @@ class Tidal(Service):
         links = ((data.get("relationships") or {}).get("tracks") or {}).get("data") or []
         return [self._track(x, included) for x in links[:10] if (x["type"], x["id"]) in included]
 
-    def search_isrc(self, isrc):
-        page = self.get("/tracks", **{"filter[isrc]": isrc, "include": "artists",
+    def search_isrcs(self, codes):
+        """{isrc: [tracks]}"""
+        page = self.get("/tracks", **{"filter[isrc]": ",".join(codes), "include": "artists",
                                       "countryCode": self.config["country"]})
-        included = self._included(page)
-        return [t for t in (self._track(x, included) for x in page.get("data") or []) if t["isrc"] == isrc]
+        included, result = self._included(page), {}
+        for resource in page.get("data") or []:
+            track = self._track(resource, included)
+            result.setdefault(track["isrc"], []).append(track)
+        return result
 
-    def add(self, playlist_id, track_id):
-        self.post(f"/playlists/{playlist_id}/relationships/items",
-                  {"data": [{"id": track_id, "type": "tracks"}], "meta": {"onDuplicates": "SKIP"}},
+    def add(self, playlist_id, track_ids):
+        self.send("POST", f"/playlists/{playlist_id}/relationships/items",
+                  {"data": [{"id": i, "type": "tracks"} for i in track_ids], "meta": {"onDuplicates": "SKIP"}},
                   content_type="application/vnd.api+json", headers={"Idempotency-Key": secrets.token_hex(16)})
+
+    def create(self, name):
+        """Makes a playlist that only people with the link can see and returns its id"""
+        return self.send("POST", "/playlists", {"data": {"type": "playlists", "attributes": {
+            "name": name, "accessType": "UNLISTED"}}}, content_type="application/vnd.api+json",
+            headers={"Idempotency-Key": secrets.token_hex(16)})["data"]["id"]
+
+    def remove(self, playlist_id, track_ids):
+        path = f"/playlists/{playlist_id}/relationships/items"
+        entries = [{"id": x["id"], "type": x["type"], "meta": {"itemId": x["meta"]["itemId"]}}
+                   for page in self._pages(path) for x in page.get("data") or [] if x["id"] in track_ids]
+        for start in range(0, len(entries), 50):
+            self.send("DELETE", path, {"data": entries[start:start + 50]}, content_type="application/vnd.api+json",
+                      headers={"Idempotency-Key": secrets.token_hex(16)})
 
 
 class YouTube(Service):
@@ -383,6 +445,16 @@ class YouTube(Service):
         except (ValueError, KeyError):
             raise SyncError(f"{path} is not the file of a Google desktop app")
 
+    def get(self, path, **params):
+        self.meter(searches=1) if path == "/search" else self.meter(units=1)
+        return super().get(path, **params)
+
+    def _check_quota(self, status, data):
+        reasons = {e.get("reason") for e in ((data.get("error") or {}).get("errors") or [])}
+        if status == 403 and reasons & {"quotaExceeded", "dailyLimitExceeded"}:
+            now = datetime.now(timezone(timedelta(hours=-8)))  # the limit resets at midnight, US west coast
+            raise QuotaExceeded(DAY - (now.hour * 3600 + now.minute * 60 + now.second) + 60)
+
     def _items(self, path, **params):
         while True:
             page = self.get(path, maxResults=50, **params)
@@ -392,15 +464,17 @@ class YouTube(Service):
             params["pageToken"] = page["nextPageToken"]
 
     def playlists(self):
-        return [{"id": p["id"], "name": p["snippet"]["title"], "count": (p.get("contentDetails") or {}).get("itemCount")}
+        return [{"id": p["id"], "name": p["snippet"]["title"], "count": (p.get("contentDetails") or {}).get("itemCount"),
+                 "marker": f"{p.get('etag')}:{(p.get('contentDetails') or {}).get('itemCount')}"}
                 for p in self._items("/playlists", part="snippet,contentDetails", mine="true")]
 
-    def tracks(self, playlist_id):
+    def tracks(self, playlist_id, known_durations=None):
         entries = list(self._items("/playlistItems", part="snippet,contentDetails", playlistId=playlist_id))
         ids = [e["contentDetails"]["videoId"] for e in entries]
-        durations = {}
-        for start in range(0, len(ids), 50):
-            for video in self.get("/videos", part="contentDetails", id=",".join(ids[start:start + 50])).get("items") or []:
+        durations = dict(known_durations or {})
+        unknown = [i for i in dict.fromkeys(ids) if i not in durations]
+        for start in range(0, len(unknown), 50):
+            for video in self.get("/videos", part="contentDetails", id=",".join(unknown[start:start + 50])).get("items") or []:
                 durations[video["id"]] = parse_duration((video.get("contentDetails") or {}).get("duration"))
         result = []
         for entry, video_id in zip(entries, ids):
@@ -422,12 +496,24 @@ class YouTube(Service):
                            channel=v["snippet"].get("channelTitle") or "")
                 for i in ids if (v := videos.get(i))]
 
-    def search_isrc(self, isrc):
-        return []  # YouTube has no ISRC lookup
+    def add(self, playlist_id, track_ids):
+        for track_id in track_ids:
+            self.meter(units=50)
+            self.send("POST", "/playlistItems", {"snippet": {"playlistId": playlist_id, "resourceId": {
+                "kind": "youtube#video", "videoId": track_id}}}, part="snippet")
 
-    def add(self, playlist_id, track_id):
-        self.post("/playlistItems", {"snippet": {
-            "playlistId": playlist_id, "resourceId": {"kind": "youtube#video", "videoId": track_id}}}, part="snippet")
+    def create(self, name):
+        """Makes a private playlist and returns its id"""
+        self.meter(units=50)
+        return self.send("POST", "/playlists", {"snippet": {"title": name}, "status": {"privacyStatus": "private"}},
+                         part="snippet,status")["id"]
+
+    def remove(self, playlist_id, track_ids):
+        entries = [e["id"] for e in self._items("/playlistItems", part="id,contentDetails", playlistId=playlist_id)
+                   if e["contentDetails"]["videoId"] in track_ids]
+        for entry_id in entries:
+            self.meter(units=50)
+            self.send("DELETE", "/playlistItems", id=entry_id)
 
 
 SERVICES = {c.name: c for c in (Spotify, Tidal, YouTube)}

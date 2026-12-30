@@ -4,9 +4,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from syncmytunes.engine import find_candidates
+from syncmytunes.engine import Engine, LimitReached
 from syncmytunes.matching import MISSING, SURE, UNSURE, choose, compare, search_text
-from syncmytunes.services import SyncError
 from syncmytunes.storage import Storage
 
 
@@ -43,7 +42,8 @@ class Rules(unittest.TestCase):
     def test_other_versions_are_not_sure(self):
         for t in ("Poem (Remix)", "Poem (Live)", "Poem - Acoustic", "Poem (Sped Up)", "Poem (Slowed + Reverb)"):
             self.check(UNSURE, POEM, m(["The Motans"], t, 220))
-        self.check(UNSURE, m(["A"], "Sail (Unlimited Gravity Remix)"), m(["A"], "Sail (Alt DJ Remix)"))
+        self.check(MISSING, m(["A"], "Sail (Unlimited Gravity Remix)"), m(["A"], "Sail (Alt Remix)"))
+        self.check(SURE, m(["A"], "Song (Grandtheft & Diplo Trap Remix)"), m(["A"], "Song - Diplo + Grandtheft Remix"))
         self.check(UNSURE, POEM, y("The Motans feat. Irina Rimes - POEM (Live la Radio ZU)", "Radio ZU", 220))
 
     def test_real_world_cases(self):
@@ -105,15 +105,19 @@ class Limits(unittest.TestCase):
         self.addCleanup(self.storage.close)
 
     def test_search_is_remembered_and_limited(self):
-        s = mock.Mock()
+        s = mock.Mock(isrc_batch=0)
         s.name = "youtube"
-        s.search.return_value = [y("Poem", "The Motans - Topic")]
-        cfg = {"youtube_searches_per_day": 1}
+
+        def search(text):
+            s.meter(searches=1)
+            return [y("Poem", "The Motans - Topic")]
+        s.search.side_effect = search
+        engine = Engine({"youtube_searches_per_day": 1, "playlists": []}, {"youtube": s}, self.storage)
         for _ in range(2):
-            self.assertEqual(len(find_candidates(s, self.storage, cfg, POEM)), 1)
-        self.assertEqual((s.search.call_count, self.storage.searches_today()), (1, 1))
-        with self.assertRaisesRegex(SyncError, "limit"):
-            find_candidates(s, self.storage, cfg, m(["A"], "Alta"))
+            self.assertEqual(len(engine._candidates(s, POEM)), 1)
+        self.assertEqual((s.search.call_count, self.storage.usage_today()[0]), (1, 1))
+        with self.assertRaises(LimitReached):
+            engine._candidates(s, m(["A"], "Other"))
 
 
 if __name__ == "__main__":
