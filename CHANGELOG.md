@@ -6,6 +6,7 @@
 - **Disconnect** deletes a service's sign-in and everything remembered about it.
 - History and search results are deleted after 30 days.
 - New Spotify playlists are checked after creation and made private.
+- Switches no longer overlap in the playlist list while it refreshes.
 - Clearer messages when Windows or an antivirus refuses a change.
 
 ## 0.1.0

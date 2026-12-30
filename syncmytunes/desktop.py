@@ -385,6 +385,10 @@ class PlaylistsPage(Page):
             rows.append([found[key][0].strip() or "(no name)",
                          *(("\u2013", "soft", "Not on this service") if s not in counts else str(counts[s] or 0)
                            for s in NAMES), "", ""])
+        for y in range(self.table.rowCount()):  # replaced widgets must not stay visible until they are deleted
+            for x in (len(NAMES) + 1, len(NAMES) + 2):
+                if self.table.cellWidget(y, x):
+                    self.table.cellWidget(y, x).hide()
         fill_table(self.table, rows)
         for y, key in enumerate(keys):
             name, counts = found[key]
@@ -778,7 +782,7 @@ class ReviewPage(Page):
             self.section(self.body, f"You removed these from one service ({len(removals)})")
         for item in removals[:100]:
             track = next(iter(item["left"].values()))
-            gone, left = (", ".join(LABELS[s] for s in item[k]) for k in ("gone", "left"))
+            gone, left = (" and ".join(LABELS[s] for s in item[k]) for k in ("gone", "left"))
             self.body.addWidget(group(row(
                 column(label(song(track), "strong", True),
                        label(f"{item['playlist']}: removed from {gone}, still on {left}", "small", True)),

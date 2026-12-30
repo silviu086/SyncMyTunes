@@ -18,36 +18,67 @@ and no limit on how many playlists you sync.
 [Good to know](#good-to-know) · [Problems](#problems) · [Your data](#your-data) ·
 [For developers](#for-developers)
 
-![Home](docs/home.png)
+![The Home page: accounts, watched folders, the YouTube queue and recent changes](docs/home.png)
 
 ## Features
 
-**Streaming**
+### Sync the playlists you choose
 
-- Syncs the playlists you choose between two or three services, once a day or when you
-  press a button.
-- Finds the same song by its recording code (ISRC) or by artist, title and length.
-  Remixes, live and acoustic versions count as different songs, and a karaoke or cover
-  version never replaces the original.
-- Asks you when it is not sure. A play button opens each song in the service that has it.
-- Shows what you added or removed since the last check.
-- Never removes a song by itself. When you remove one from a service, you choose whether
-  to remove it from the others too.
+See the playlists of all your accounts side by side, and switch **Sync** on for the ones to
+keep the same. They sync once a day, or when you press the button.
+
+![Playlists of Spotify, Tidal and YouTube in one list, with a sync switch for each](docs/playlists.png)
+
+### See where every song is
+
+Open a playlist to see which songs are on which service, and what is still waiting. The
+play button opens a song in the service that has it.
+
+Songs are matched by recording code (ISRC), or by artist, title and length. Remixes, live
+and acoustic versions count as different songs, and a karaoke or cover version never
+replaces the original.
+
+![The songs of a playlist, with a tick for each service that has them](docs/songs.png)
+
+### Decide when the app is not sure
+
+Unsure matches wait for your answer. So do songs you removed from one service: the app
+**never removes a song by itself**, and you choose whether it goes from the others too.
+
+![Two possible matches and one removed song waiting for an answer](docs/review.png)
+
+### Turn local music into a playlist
+
+Choose a folder or a playlist file (`.m3u`, `.m3u8`). You see what was found and tick the
+songs you want before anything is created. Your files are only read, never changed or
+uploaded.
+
+![Songs from a local folder and what was found for each](docs/import.png)
+
+Switch on **Watch** for a folder, and new files in it are looked up and added to its
+playlist by themselves.
+
+![Local folders with their playlists, one of them watched](docs/local-music.png)
+
+### Know what changed
+
+Every song added or removed in the last 30 days, and whether it was you, the sync or your
+local music.
+
+![A list of added and removed songs, grouped by day](docs/activity.png)
+
+### Connect accounts step by step
+
+The app shows the steps for each account, opens the right pages and gives you buttons to
+copy what is needed.
+
+![The setup steps for Spotify](docs/accounts.png)
+
+### And also
+
 - Copies large collections in the background, day by day, within the services' limits.
-
-**Music on this computer**
-
-- Makes a playlist from a folder or a playlist file (`.m3u`, `.m3u8`). You see what was
-  found and tick the songs you want before anything is created.
-- Watches folders: new files are looked up and added to their playlist by themselves.
-- Only reads your files. They are never changed, uploaded or downloaded.
-
-**App**
-
 - Lives in the system tray, with a light and a dark look.
-- Walks you through connecting each account.
-
-![Import](docs/import.png)
+- Has a [command line](#command-line) for everything about syncing.
 
 ## What you need
 
