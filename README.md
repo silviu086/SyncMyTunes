@@ -1,4 +1,4 @@
-# playlist-sync
+# SyncMyTunes
 
 Add a song to a playlist on Spotify, Tidal or YouTube, and it appears in the
 playlist with the same name on the other two.
@@ -36,7 +36,7 @@ It does not download music.
 4. **YouTube:** in <https://console.cloud.google.com> create a project, enable
    *YouTube Data API v3*, add yourself as a test user, and create an OAuth client of
    type *Desktop app*. Save its JSON file as `google.json` in the secrets folder
-   (`secrets_dir`, by default `~/.playlist-sync`).
+   (`secrets_dir`, by default `~/.syncmytunes`).
 5. Sign in to each account:
 
    ```

@@ -13,7 +13,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
 
-from playlist_sync import cli, services
+from syncmytunes import cli, services
 
 
 class Fake(BaseHTTPRequestHandler):

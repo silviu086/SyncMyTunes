@@ -35,7 +35,7 @@ def request(url, form=None, headers=None, attempts=4, body=None):
     for attempt in range(attempts):
         req = urllib.request.Request(url, data=body, headers=dict(headers or {}))
         req.add_header("Accept", "application/json, application/vnd.api+json")
-        req.add_header("User-Agent", "playlist-sync/0.1")
+        req.add_header("User-Agent", "syncmytunes/0.1")
         wait = 2 ** attempt
         try:
             with urllib.request.urlopen(req, timeout=30) as response:

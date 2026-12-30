@@ -1,6 +1,6 @@
 {
   "playlists": ["My synced playlist"],
-  "secrets_dir": "~/.playlist-sync",
+  "secrets_dir": "~/.syncmytunes",
   "google_client_file": "google.json",
   "port": 8000,
   "country": "US",

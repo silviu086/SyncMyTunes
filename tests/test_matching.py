@@ -4,10 +4,10 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from playlist_sync.engine import find_candidates
-from playlist_sync.matching import MISSING, SURE, UNSURE, choose, compare, search_text
-from playlist_sync.services import SyncError
-from playlist_sync.storage import Storage
+from syncmytunes.engine import find_candidates
+from syncmytunes.matching import MISSING, SURE, UNSURE, choose, compare, search_text
+from syncmytunes.services import SyncError
+from syncmytunes.storage import Storage
 
 
 def m(artists, title, duration=200, isrc=None):  # Spotify or Tidal

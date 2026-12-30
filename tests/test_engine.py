@@ -3,9 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from playlist_sync.engine import Engine
-from playlist_sync.services import SyncError, make_track
-from playlist_sync.storage import Storage
+from syncmytunes.engine import Engine
+from syncmytunes.services import SyncError, make_track
+from syncmytunes.storage import Storage
 
 
 class FakeService:
