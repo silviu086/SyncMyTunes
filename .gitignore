@@ -1,0 +1,9 @@
+# personal settings, history and keys
+config.json
+data/
+google.json
+tokens.json
+tokens.tmp
+
+__pycache__/
+*.pyc
