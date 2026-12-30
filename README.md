@@ -13,6 +13,9 @@ playlist.
 It runs on your own computer, with your own accounts. There is no server, no subscription
 and no limit on how many playlists you sync.
 
+**[Download for Windows](https://github.com/silviu086/SyncMyTunes/releases/latest)**: an installer with everything
+included. On macOS, [run it from source](#install) for now.
+
 **Contents:** [Features](#features) · [What you need](#what-you-need) · [Install](#install) ·
 [Connect your accounts](#connect-your-accounts) · [First steps](#first-steps) ·
 [Good to know](#good-to-know) · [Problems](#problems) · [Your data](#your-data) ·
@@ -83,14 +86,26 @@ copy what is needed.
 ## What you need
 
 - Windows 10 or 11, or macOS 14 or newer. *So far it has only been tested on Windows.*
-- [Python](https://www.python.org/downloads/) 3.10 or newer.
+- [Python](https://www.python.org/downloads/) 3.10 or newer, only when you run it from source.
 - Accounts on at least two of the services. **Spotify needs Premium**, because Spotify
   asks for it from anyone who makes a developer app.
 - About 15 minutes for the first setup.
 
-Ready-made installers, which need no Python, are planned.
 
 ## Install
+
+### Windows installer
+
+1. Download `SyncMyTunes-…-setup.exe` from the
+   [latest release](https://github.com/silviu086/SyncMyTunes/releases/latest) and open it. It
+   installs for your user only and needs no administrator password.
+2. The app is not signed yet, so Windows shows "Windows protected your PC". Choose
+   **More info > Run anyway**. An antivirus may warn too. Do not switch it off: if it blocks
+   the app, run it from source instead and please open an issue.
+3. Open **SyncMyTunes** from the Start menu and go on with
+   [Connect your accounts](#connect-your-accounts).
+
+### From source
 
 Get the project with `git clone`, or with **Code > Download ZIP** and unpack it. Then open
 a terminal in the project folder.

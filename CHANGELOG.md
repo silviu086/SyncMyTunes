@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.2.0 (not released yet)
+## 0.2.0 (30 December 2026)
+
+The first public release.
 
 - Play buttons open a song in the service that has it. The built-in previews are gone.
 - **Disconnect** deletes a service's sign-in and everything remembered about it.
