@@ -179,6 +179,14 @@ class ServiceTests(unittest.TestCase):
              {"data": [{"id": "7", "type": "tracks", "meta": {"itemId": "i7"}}]}),
             ("DELETE /yt/playlistItems", "id=e50", None)])
 
+    def test_new_spotify_playlist_is_made_private(self):
+        spotify = self.s["spotify"]
+        for answers, private, changes in (([True, False], True, 1), ([False], True, 0), ([True, True], False, 1)):
+            replies = [{"public": a} for a in answers]
+            with mock.patch.object(spotify, "get", side_effect=replies), mock.patch.object(spotify, "send") as send:
+                self.assertEqual(spotify.ensure_private("P"), private)
+            self.assertEqual(send.call_args_list, [mock.call("PUT", "/playlists/P", {"public": False})] * changes)
+
     def test_quota_errors(self):
         body = {"error": {"reason": "QUOTA_EXCEEDED", "message": "x"}}
         self.assertEqual(self.quota("spotify", 429, body, {"Retry-After": "7200"}), 7200)

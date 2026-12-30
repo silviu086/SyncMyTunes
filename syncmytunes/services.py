@@ -128,9 +128,15 @@ class TokenStore:
         except ValueError:
             raise SyncError(f"{self.path} is damaged. Delete it and connect the accounts again.")
 
-    def save(self, service, token):
+    def remove(self, service):
         tokens = self.load()
-        tokens[service] = token
+        if tokens.pop(service, None):
+            self._write(tokens)
+
+    def save(self, service, token):
+        self._write({**self.load(), service: token})
+
+    def _write(self, tokens):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -267,6 +273,10 @@ class Service:
             raise SyncError(f"{error_message(data) or 'error'} (status {status})")
         return data
 
+    def ensure_private(self, playlist_id):
+        """Makes a new playlist private when the service did not; False when that is not possible"""
+        return True
+
     def _check_quota(self, status, data):
         """Hook for services that report a spent quota in their own way."""
 
@@ -349,7 +359,15 @@ class Spotify(Service):
 
     def create(self, name):
         """Makes a private playlist and returns its id"""
-        return self.send("POST", "/me/playlists", {"name": name, "public": False})["id"]
+        return self.send("POST", "/me/playlists", {
+            "name": name, "public": False, "description": "Made with SyncMyTunes"})["id"]
+
+    def ensure_private(self, playlist_id):
+        """Spotify may make a playlist public even when a private one was asked for"""
+        if self.get(f"/playlists/{playlist_id}").get("public"):
+            self.send("PUT", f"/playlists/{playlist_id}", {"public": False})
+            return not self.get(f"/playlists/{playlist_id}").get("public")
+        return True
 
     def remove(self, playlist_id, track_ids):
         self.send("DELETE", f"/playlists/{playlist_id}/items",

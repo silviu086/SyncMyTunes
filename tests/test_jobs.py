@@ -88,6 +88,30 @@ class Background(unittest.TestCase):
             state = self.jobs.run("connect", "spotify")
         self.assertEqual((state["accounts"]["spotify"], state["error"]), ("ready", None))
 
+    def test_disconnect_deletes_what_is_known_about_the_service(self):
+        self.connect("spotify", "tidal")
+        self.jobs.run("configure", {"spotify_client_id": "a", "tidal_client_id": "b", "playlists": ["Mix"]})
+        song = {"id": "1", "title": "T", "artists": ["A"], "duration": 1, "isrc": None, "added": None, "channel": None}
+        storage = jobs.open_storage()
+        for name in ("spotify", "tidal"):
+            storage.save_contents("Mix", name, "P", "m", [song])
+            storage.set_member("Mix", storage.new_group("Mix"), name, song)
+            storage.save_search(name, "q", [song])
+            storage.log("Mix", name, "added", "you", song)
+        storage.close()
+        state = self.jobs.run("disconnect", "spotify")
+        self.assertEqual((state["signed_in"], state["accounts"]["spotify"]), (["tidal"], "disconnected"))
+        self.assertEqual({e["service"] for e in state["events"]}, {"tidal"})
+        self.assertEqual({r["service"]: r["count"] for r in state["overview"]}, {"spotify": 0, "tidal": 1, "youtube": 0})
+        storage = jobs.open_storage()
+        self.assertIsNone(storage.cached_search("spotify", "q"))
+        self.assertIsNotNone(storage.cached_search("tidal", "q"))
+        storage.db.execute("update events set at='2020-01-01 00:00:00'")
+        storage.db.execute("update searches set at=1")
+        storage.forget_old()
+        self.assertEqual([storage.db.execute(f"select count(*) from {t}").fetchone()[0] for t in ("events", "searches")], [0, 0])
+        storage.close()
+
     def test_google_client_file(self):
         downloads = self.home / "Downloads"
         downloads.mkdir()
@@ -116,6 +140,14 @@ class Background(unittest.TestCase):
                 mock.patch.object(settings.sys, "platform", "win32"), mock.patch.dict("os.environ", {"APPDATA": "C:/Roaming"}):
             self.assertEqual(HOME(), Path("C:/Roaming/SyncMyTunes"))
             self.assertEqual(settings.start_command()[1:], ["--hidden"])
+
+    @unittest.skipUnless(settings.sys.platform == "win32", "Windows only")
+    def test_switched_off_in_task_manager(self):
+        import winreg
+        for value, off in ((b"\x03" + bytes(11), True), (b"\x02" + bytes(11), False), (b"", False)):
+            with mock.patch.object(winreg, "OpenKey"), mock.patch.object(winreg, "QueryValueEx", return_value=(value, 3)):
+                self.assertEqual(settings.disabled_in_task_manager(), off)
+                self.assertEqual(settings.starts_with_computer(), not off)
 
     def test_only_one_run_at_a_time(self):
         with jobs.single_run(settings.load_config()):

@@ -87,6 +87,7 @@ class Jobs:
         result = {"job": job, "error": None, "changes": [], "added": 0, "problems": 0}
         storage = open_storage()
         try:
+            storage.forget_old()
             if storage.get_state("first_start") is None:  # do not catch up on days before that
                 storage.set_state("first_start", time.time())
             services = make_services(config)
@@ -116,7 +117,8 @@ class Jobs:
         queued = any(r["service"] == "youtube" and r["waiting"] and not r["paused_until"] for r in overview)
         planned_from = last or storage.get_state("first_start")
         searches, units = storage.usage_today()
-        return {"config": config, "accounts": self.accounts(config, storage), "overview": overview,
+        return {"config": config, "accounts": self.accounts(config, storage),
+                "signed_in": list(TokenStore(config["secrets_dir"]).load()), "overview": overview,
                 "queue": queued and storage.get_state("youtube_day") not in (None, storage.quota_day()),
                 "pending": self._pending(storage), "removals": engine.removals(), "events": storage.events(days=30),
                 "searches": searches, "units": units, "requests": storage.requests_today(),
@@ -152,7 +154,7 @@ class Jobs:
             name = item["playlist"]
             if name not in groups:
                 groups[name] = storage.groups(name)
-            item["yours"] = next(iter(groups[name].get(item["group_id"], {}).values()), None)
+            item["yours_service"], item["yours"] = next(iter(groups[name].get(item["group_id"], {}).items()), (None, None))
         return [item for item in items if item["yours"]]
 
     # Each job below receives the engine and the result it may add to.
@@ -193,6 +195,12 @@ class Jobs:
         service.connect()
         service.playlists()  # proves that the connection works
         engine.storage.set_state("disconnected:" + name, None)
+
+    def _disconnect(self, engine, result, name):
+        """Deletes the sign-in and everything remembered about that service"""
+        TokenStore(engine.config["secrets_dir"]).remove(name)
+        engine.storage.forget_service(name)
+        (self.remote_playlists or {}).pop(name, None)
 
     def _playlists(self, engine, result):
         found = {}
@@ -263,6 +271,7 @@ class Jobs:
         imports = Imports(engine)
         try:
             result["created"] = imports.create(number, name)
+            result["public"] = imports.public
         finally:
             result["import"] = imports.get(number)
         data = result["import"]

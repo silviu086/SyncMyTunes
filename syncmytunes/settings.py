@@ -122,6 +122,7 @@ def install_google_client(config, source):
 # ---------------------------------------------------------------- start with the computer
 
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+APPROVED_KEY = r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 AGENT = Path.home() / "Library" / "LaunchAgents" / "com.syncmytunes.app.plist"
 
 
@@ -133,9 +134,24 @@ def start_command():
     return [str(windowless if windowless.exists() else python), str(home() / "app.pyw"), "--hidden"]
 
 
+def disabled_in_task_manager():
+    """Windows remembers there that the user switched an app off, whatever the app itself asks for."""
+    if sys.platform != "win32":
+        return False
+    import winreg
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, APPROVED_KEY) as key:
+            value = winreg.QueryValueEx(key, APP_NAME)[0]
+    except OSError:
+        return False
+    return isinstance(value, bytes) and bool(value) and value[0] % 2 == 1
+
+
 def starts_with_computer():
     if sys.platform == "win32":
         import winreg
+        if disabled_in_task_manager():
+            return False
         try:
             with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
                 winreg.QueryValueEx(key, APP_NAME)

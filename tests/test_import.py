@@ -182,6 +182,19 @@ class ImportTests(unittest.TestCase):
         self.assertIn("not available", info["problem"])
         self.assertEqual(info["gone"], 1)
 
+    def test_reports_a_playlist_that_stays_public(self):
+        self.sp.ensure_private = lambda pid: False
+        self.imports.create(self.matched(), "Party")
+        self.assertEqual((self.imports.public, self.sp.writes), (["spotify"], ["s1", "s2"]))
+
+    def test_disconnecting_keeps_local_songs(self):
+        waiting, finished = self.matched(), self.matched()
+        self.imports.create(finished, "Party")
+        self.storage.forget_service("spotify")
+        self.assertEqual([i["id"] for i in self.imports.recent()], [waiting])
+        items = self.imports.get(waiting)["items"]
+        self.assertEqual([i["status"] for i in items], ["waiting", "waiting", "sure", "waiting", "missing"])
+
     def test_name_already_used(self):
         self.sp.made = ["party"]
         with self.assertRaisesRegex(SyncError, "already has"):

@@ -84,6 +84,30 @@ class Storage:
     def set_state(self, key, value):
         self.db.execute("insert or replace into state values(?,?)", (key, dump(value)))
 
+    def forget_old(self, days=30):
+        """The services allow their data to be kept only for a limited time"""
+        since = time.time() - days * DAY
+        self.db.execute("delete from searches where at<?", (int(since),))
+        self.db.execute("delete from events where at<?", (datetime.fromtimestamp(since).isoformat(" ", "seconds"),))
+        self.db.execute("delete from approvals where status in (?,?)", (APPROVED, SUPERSEDED))
+
+    def forget_service(self, service):
+        with self.transaction():
+            for table in ("searches", "contents", "snapshots", "members", "lookups", "approvals", "events", "pauses",
+                          "requests"):
+                self.db.execute(f"delete from {table} where service=?", (service,))
+            self.db.execute("delete from track_groups where id not in (select group_id from members)")
+            self.db.execute("delete from state where key=?", ("disconnected:" + service,))
+            if self.db.execute("select 1 from sqlite_master where name='import_items'").fetchone():
+                # finished imports are forgotten; the others look their songs up again
+                used = [row[0] for row in self.db.execute("select id from imports where done=1 and services like ?",
+                                                          (f'%"{service}"%',))]
+                for number in used:
+                    self.db.execute("delete from import_items where import_id=?", (number,))
+                    self.db.execute("delete from imports where id=?", (number,))
+                self.db.execute("update import_items set status='waiting', service=null, match=null, reasons=null, chosen=0 "
+                                "where service=? and added=0", (service,))
+
     def close(self):
         self.db.close()
 

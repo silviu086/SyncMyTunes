@@ -1,6 +1,6 @@
 """The desktop app: a window and an icon in the system tray (menu bar on macOS)."""
+import os
 import sys
-import threading
 import time
 import traceback
 import webbrowser
@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QMessageBox, QProgressBar, QScrollArea, QStackedWidget, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTimeEdit,
     QVBoxLayout, QWidget)
 
-from . import __version__, jobs, preview, settings, theme
+from . import __version__, jobs, listen, settings, theme
 from .engine import format_duration, playlist_settings
 from .services import SERVICES, SyncError
 from .theme import (
@@ -22,8 +22,9 @@ from .theme import (
 
 NAMES = list(SERVICES)
 LABELS = {name: service.label for name, service in SERVICES.items()}
-LINKS = {"spotify": "https://open.spotify.com/track/", "tidal": "https://tidal.com/track/",
-         "youtube": "https://www.youtube.com/watch?v="}
+REVOKE = {"spotify": "https://www.spotify.com/account/apps/", "tidal": "https://account.tidal.com/",
+          "youtube": "https://security.google.com/settings/security/permissions"}
+PRIVACY = "https://github.com/silviu086/syncmytunes/blob/main/PRIVACY.md"
 PLAYLIST_LINKS = {"spotify": "https://open.spotify.com/playlist/", "tidal": "https://listen.tidal.com/playlist/",
                   "youtube": "https://www.youtube.com/playlist?list="}
 REDIRECT = "http://127.0.0.1:{port}/callback"
@@ -101,14 +102,13 @@ def fill_table(widget, rows):
     widget.setUpdatesEnabled(True)
 
 
-def mark_rows(player, widget, tracks):
-    """Shows play or stop in the first column of a table of songs"""
-    for y, track in enumerate(tracks):
-        item, on = widget.item(y, 0), player.playing(track)
-        if item and item.data(Qt.UserRole) != on:
-            item.setData(Qt.UserRole, on)
-            item.setIcon(icon("stop" if on else "play", "accent", 16))
-            item.setToolTip("Stop the preview" if on else "Play a preview")
+def add_play_buttons(widget, places):
+    """places: where each row's song opens ("Tidal"), or None when there is nothing to open"""
+    for y, where in enumerate(places):
+        item = widget.item(y, 0)
+        if item and where:
+            item.setIcon(icon("play", "accent", 16))
+            item.setToolTip(f"Listen in {where}")
             item.setData(Qt.AccessibleTextRole, item.toolTip())
 
 
@@ -130,92 +130,6 @@ class Worker(QObject):
             traceback.print_exc()
             result = {"job": job, "error": traceback.format_exc(limit=1).strip().splitlines()[-1], "failed": True}
         self.finished.emit(result)
-
-
-class PreviewBar(QFrame):
-    """The strip at the bottom that plays 30 seconds of a song"""
-    loaded = Signal(int, object, object)  # request number, {"path", "link"} or None, error text
-    changed = Signal()
-
-    def __init__(self):
-        super().__init__()
-        self.setObjectName("player")
-        self.player, self.track, self.link, self.number, self.started = preview.Player(), None, None, 0, None
-        self.title, self.note = label("", "strong"), label("", "small")
-        self.progress = QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setRange(0, preview.LENGTH * 10)
-        self.progress.setFixedWidth(180)
-        self.open_link = button("Open in Deezer", lambda: webbrowser.open(self.link), "link")
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(20, 8, 20, 8)
-        self.stop_button = button("", self.stop, "round", "Stop the preview", "stop")
-        self.stop_button.setFixedSize(28, 28)
-        layout.addLayout(row(self.stop_button, column(self.title, self.note), self.progress, self.open_link))
-        self.clock = QTimer(self)
-        self.clock.setInterval(100)
-        self.clock.timeout.connect(self.tick)
-        self.loaded.connect(self.ready)
-        self.hide()
-
-    def playing(self, track):
-        return self.track is not None and self.track["id"] == track["id"]
-
-    def toggle(self, track):
-        if self.playing(track):
-            return self.stop()
-        self.stop()
-        self.number += 1
-        self.track = track
-        self.title.setText(song(track))
-        self.note.setText("Loading the preview...")
-        self.progress.setValue(0)
-        self.open_link.hide()
-        self.show()
-        self.changed.emit()
-        threading.Thread(target=self.fetch, args=(self.number, track), daemon=True).start()
-
-    def fetch(self, number, track):
-        try:
-            found = preview.find(track)
-            self.loaded.emit(number, found and {"path": preview.download(found["url"]), "link": found["link"]}, None)
-        except Exception as error:  # a preview is never worth a crash
-            self.loaded.emit(number, None, str(error))
-
-    def ready(self, number, found, error):
-        if number != self.number or self.track is None:  # the user has moved on
-            if found:
-                preview.remove(found["path"])
-            return
-        if not found:
-            return self.fail(error or "There is no preview for this song.")
-        try:
-            self.player.play(found["path"])
-        except SyncError as problem:
-            return self.fail(str(problem))
-        self.link, self.started = found["link"], time.monotonic()
-        self.note.setText("30 second preview from Deezer")
-        self.open_link.setVisible(bool(self.link))
-        self.clock.start()
-
-    def fail(self, text):
-        self.player.stop()
-        self.track = None
-        self.note.setText(text[0].upper() + text[1:])
-        self.changed.emit()
-
-    def tick(self):
-        passed = time.monotonic() - self.started
-        self.progress.setValue(int(passed * 10))
-        if passed >= preview.LENGTH:
-            self.stop()
-
-    def stop(self):
-        self.clock.stop()
-        self.player.stop()
-        self.track = None
-        self.hide()
-        self.changed.emit()
 
 
 # ---------------------------------------------------------------- pages
@@ -428,7 +342,6 @@ class PlaylistsPage(Page):
         layout.addLayout(row(self.song_search, self.filter, None, self.services_row))
         layout.addWidget(self.song_table, 1)
         layout.addWidget(self.song_note)
-        self.app.player.changed.connect(self.mark_playing)
 
     @staticmethod
     def key(name):
@@ -567,18 +480,15 @@ class PlaylistsPage(Page):
                     name = SONG_STATES.get(state, state)
                     cells.append((name, "warn", name))
             if (wanted == "All songs" or wanted in [c[0] for c in cells]) and text in self.key(song(track)):
-                self.shown.append(track)
+                self.shown.append((next(s for s in NAMES if states.get(s) == "here"), track["id"]))
                 rows.append(["", song(track), (format_duration(track["duration"]), "soft", ""), *cells])
         fill_table(self.song_table, rows)
-        self.mark_playing()
+        add_play_buttons(self.song_table, [LABELS[s] for s, _ in self.shown])
         self.song_note.setText("Loading songs..." if self.songs is None else
-                               f"{count(len(rows), 'song')}. Press play for a 30 second preview.")
+                               f"{count(len(rows), 'song')}. Press play to listen in the service that has it.")
 
     def play(self, y):
-        self.app.player.toggle(self.shown[y])
-
-    def mark_playing(self):
-        mark_rows(self.app.player, self.song_table, self.shown)
+        listen.open_song(*self.shown[y])
 
 
 class ImportPage(Page):
@@ -654,7 +564,6 @@ class ImportPage(Page):
         layout.addWidget(self.table, 1)
         layout.addWidget(label("Tick the songs you want, or click Include to tick the whole list. Nothing is created "
                                "until you press Create playlist.", "small", True))
-        self.app.player.changed.connect(self.mark_playing)
 
     # --- choosing
     def chosen(self):
@@ -709,7 +618,10 @@ class ImportPage(Page):
     def clicked(self, y, x):
         item = self.shown[y]
         if x == 0:
-            self.app.player.toggle(item["match"] or item["song"])
+            if item["match"]:
+                listen.open_song(item["service"], item["match"]["id"])
+            else:
+                listen.open_file(item["song"]["id"])
         elif x == 4 and item["match"] and not item["added"]:
             self.include([item], not item["chosen"])
 
@@ -810,7 +722,8 @@ class ImportPage(Page):
             rows.append(["", song(item["song"]), song(match) if match else ("\u2013", "soft", "Nothing found"),
                          (f"{text}, {LABELS[item['service']]}" if match else text, colour, tip), ""])
         fill_table(self.table, rows)
-        self.mark_playing()
+        add_play_buttons(self.table, [LABELS[i["service"]] if i["match"] else "your player" if os.path.isfile(i["song"]["id"])
+                                      else None for i in self.shown])
         self.show_ticks()
 
     def show_ticks(self):
@@ -828,9 +741,6 @@ class ImportPage(Page):
         self.summary.setText(f"{sum(i['chosen'] for i in items)} of {len(items)} included. {number('unsure')} not sure, "
                              f"{number('missing')} not found" + (f", {number('waiting')} waiting" if number("waiting") else ""))
 
-    def mark_playing(self):
-        mark_rows(self.app.player, self.table, [i["match"] or i["song"] for i in self.shown])
-
 
 class ReviewPage(Page):
     title = "To review"
@@ -839,15 +749,13 @@ class ReviewPage(Page):
     def build(self):
         self.body = self.scroll()
 
-    def track_row(self, caption, track, service=None):
+    def track_row(self, caption, track, service):
         detail = f"{caption}, {format_duration(track['duration'])}"
         detail += f", from {track['channel']}" if track["channel"] else ""
-        play = button("", lambda: self.app.player.toggle(track), "round", "Play a preview", "play")
+        play = button("", lambda: listen.open_song(service, track["id"]), "round", f"Listen in {LABELS[service]}", "play")
         play.setFixedSize(28, 28)
-        items = [play, column(label(song(track), wrap=True), label(detail, "small"), spacing=0)]
-        if service:
-            items.append(button(f"Open in {LABELS[service]}", lambda: webbrowser.open(LINKS[service] + track["id"]), "link"))
-        return row(*items)
+        return row(play, column(label(song(track), wrap=True), label(detail, "small"), spacing=0),
+                   label(LABELS[service], "soft"))
 
     def show_state(self, state):
         clear(self.body)
@@ -861,7 +769,7 @@ class ReviewPage(Page):
         for item in pending[:100]:
             service = item["service"]
             self.body.addWidget(group(
-                self.track_row("Yours", item["yours"]),
+                self.track_row("Yours", item["yours"], item["yours_service"]),
                 self.track_row(f"Found on {LABELS[service]}", item["track"], service),
                 row(label(f"{item['playlist']}: {item['reasons']}", "small", True),
                     button("Skip", lambda n=item["id"]: self.app.start("reject", n)),
@@ -930,6 +838,8 @@ class AccountsPage(Page):
             status = state["accounts"][name]
             text, kind = ACCOUNT_STATES[status]
             top = [service_tile(name), column(label(LABELS[name], "strong"), label(text, kind), spacing=0)]
+            if name in state["signed_in"]:
+                top.append(button("Disconnect", lambda n=name: self.disconnect_account(n), "danger"))
             if status != "setup":
                 top.append(button("Hide setup" if name in self.opened else "Show setup", lambda n=name: self.flip(n)))
                 top.append(button("Sign in again" if status == "ready" else "Sign in",
@@ -939,6 +849,22 @@ class AccountsPage(Page):
                 rows += getattr(self, name)(state["config"])
             self.body.addWidget(group(*rows))
             self.body.addSpacing(4)
+
+        links = [button(text, lambda u=address: webbrowser.open(u), "link") for text, address in (
+            ("Privacy", PRIVACY), ("YouTube Terms of Service", "https://www.youtube.com/t/terms"),
+            ("Google Privacy Policy", "https://policies.google.com/privacy"))]
+        self.body.addWidget(label("SyncMyTunes uses YouTube API Services. By connecting YouTube you agree to the YouTube "
+                                  "Terms of Service. Your data stays on this computer.", "small", True))
+        self.body.addLayout(row(*links, None))
+
+    def disconnect_account(self, name):
+        answer = QMessageBox.question(
+            self, settings.APP_NAME, f"Disconnect {LABELS[name]}?\n\nIts sign-in and everything remembered about it are "
+            "deleted from this computer. Your playlists stay as they are. A page opens where you can also remove the "
+            f"app's access at {LABELS[name]}.", QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel)
+        if answer == QMessageBox.Yes:
+            self.app.start("disconnect", name)
+            webbrowser.open(REVOKE[name])
 
     def flip(self, name):
         self.opened ^= {name}
@@ -1095,6 +1021,10 @@ class SettingsPage(Page):
     def save_login(self, on):
         try:
             settings.set_start_with_computer(on)
+            if on and settings.disabled_in_task_manager():
+                self.app.notice("Windows keeps this off: open Task Manager, Startup, and enable SyncMyTunes there.", "bad")
+        except PermissionError:
+            self.app.notice("Windows or your antivirus did not allow this change. Nothing was changed.", "bad")
         except OSError as error:
             self.app.notice(f"Could not change this: {error}", "bad")
         self.login.setChecked(settings.starts_with_computer())
@@ -1158,7 +1088,6 @@ class Window(QMainWindow):
         hints = QGuiApplication.styleHints()
         theme.set_dark(hints.colorScheme() == Qt.ColorScheme.Dark)
         QApplication.instance().setStyleSheet(theme.style())
-        self.player = PreviewBar()
         self.build()
         self.build_tray(tray)
         hints.colorSchemeChanged.connect(lambda: self.apply_style())
@@ -1240,7 +1169,6 @@ class Window(QMainWindow):
         right.setSpacing(0)
         right.addWidget(toolbar)
         right.addWidget(self.stack, 1)
-        right.addWidget(self.player)
         center = QWidget()
         layout = QHBoxLayout(center)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -1387,10 +1315,12 @@ class Window(QMainWindow):
             return "Stopped. Press Continue to look up the rest." if result.get("stopped") else "All songs were looked up."
         if job in ("folders", "import_publish"):
             return f"{count(result['published'], 'song')} added from this computer."
+        if job == "import_create" and result.get("public"):
+            return f"Playlist created, but it may be public on {', '.join(result['public'])}. You can change that there."
         if job == "import_create":
             return (f"Playlist created with {count(result['created'], 'song')}. "
                     "If a service does not show it yet, reopen that app.")
-        return {"connect": "Connected.", "remove": "Removed.", "approve": "Added."}.get(job, "")
+        return {"connect": "Connected.", "disconnect": "Disconnected. Its data was deleted from this computer.", "remove": "Removed.", "approve": "Added."}.get(job, "")
 
     def tell(self, job, result, before):
         """A tray notification, only when something needs to be known and the window is hidden"""
@@ -1485,7 +1415,6 @@ class Window(QMainWindow):
         self.activateWindow()
 
     def closeEvent(self, event):
-        self.player.stop()
         if self.tray and not self.quitting:
             event.ignore()
             self.hide()
@@ -1497,7 +1426,6 @@ class Window(QMainWindow):
             event.accept()
 
     def stop(self):
-        self.player.stop()
         self.clock.stop()
         self.cancel_sign_in()
         self.thread.quit()

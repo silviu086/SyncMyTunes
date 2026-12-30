@@ -30,6 +30,7 @@ class Imports:
     def __init__(self, engine, cancelled=lambda: False):
         self.engine, self.storage, self.db = engine, engine.storage, engine.storage.db
         self.cancelled = cancelled
+        self.public = []  # services where a new playlist could not be made private
         for statement in (
                 "create table if not exists imports(id integer primary key autoincrement, name text, source text, "
                 "services text, created text not null default '{}', done integer not null default 0)",
@@ -195,6 +196,8 @@ class Imports:
             if key not in data["created"]:
                 data["created"][key] = service.create(name)
                 self.db.execute("update imports set created=?, name=? where id=?", (dump(data["created"]), name, number))
+                if not self.engine._try(service, lambda: service.ensure_private(data["created"][key])):
+                    self.public.append(service.label)
         for key, service in services.items():
             mine = [i for i in chosen if i["service"] == key and not i["added"]]
             for start in range(0, len(mine), service.add_batch):

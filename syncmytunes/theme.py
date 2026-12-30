@@ -48,7 +48,6 @@ def style():
     #good {{ color: {c['good']}; }} #warn {{ color: {c['warn']}; }} #bad {{ color: {c['bad']}; }}
     #group {{ background: {c['group']}; border: 1px solid {c['line']}; border-radius: 10px; }}
     #hairline {{ background: {c['line']}; border: none; }}
-    #player {{ background: {c['group']}; border-top: 1px solid {c['line']}; }}
     QPushButton {{ background: {c['button']}; border: 1px solid {c['button_line']}; border-radius: 6px;
         padding: 4px 12px; min-height: 18px; }}
     QPushButton:hover {{ background: {c['hover']}; }}

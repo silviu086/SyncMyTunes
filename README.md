@@ -1,11 +1,22 @@
-# SyncMyTunes
+# SyncMyTunes: sync playlists between Spotify, Tidal and YouTube
 
-Keep your playlists the same on **Spotify**, **Tidal** and **YouTube**. Add a song on
-one of them and it appears in the playlist with the same name on the others. You can
-also turn the music on your computer into streaming playlists.
+[![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
+![Windows and macOS](https://img.shields.io/badge/platform-Windows%20%7C%20macOS-lightgrey.svg)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)
 
-It is a desktop app for Windows and macOS. It runs on your own computer, with your own
-accounts: there is no server and nothing to pay.
+A free, open source desktop app that keeps your playlists the same on **Spotify**,
+**Tidal** and **YouTube**. Add a song on one of them and it appears in the playlist with
+the same name on the others: Spotify to Tidal, Tidal to YouTube, YouTube to Spotify, in any
+direction. It also turns the music on your computer, or an M3U playlist, into a streaming
+playlist.
+
+It runs on your own computer, with your own accounts. There is no server, no subscription
+and no limit on how many playlists you sync.
+
+**Contents:** [Features](#features) · [What you need](#what-you-need) · [Install](#install) ·
+[Connect your accounts](#connect-your-accounts) · [First steps](#first-steps) ·
+[Good to know](#good-to-know) · [Problems](#problems) · [Your data](#your-data) ·
+[For developers](#for-developers)
 
 ![Home](docs/home.png)
 
@@ -18,7 +29,7 @@ accounts: there is no server and nothing to pay.
 - Finds the same song by its recording code (ISRC) or by artist, title and length.
   Remixes, live and acoustic versions count as different songs, and a karaoke or cover
   version never replaces the original.
-- Asks you when it is not sure, with 30 second previews to compare.
+- Asks you when it is not sure. A play button opens each song in the service that has it.
 - Shows what you added or removed since the last check.
 - Never removes a song by itself. When you remove one from a service, you choose whether
   to remove it from the others too.
@@ -163,9 +174,9 @@ Everything stays on your computer:
 | History, matches and what is waiting | `data/` |
 | Sign-ins and the Google file | `.syncmytunes` in your user folder (`secrets_dir` in the settings) |
 
-Git ignores the first two. Never share any of them. When you press play, the song's
-recording code or its artist and title are sent to Deezer to find a preview. Everything
-else goes only to the services you connected.
+Git ignores the first two. Never share any of them. **Disconnect** in Accounts deletes a
+service's sign-in and everything remembered about it. [PRIVACY.md](PRIVACY.md) has the
+details.
 
 ## Command line
 
@@ -223,6 +234,18 @@ skipped when Qt is not installed.
 | `importer.py`, `library.py` | read local music and make playlists from it |
 | `storage.py` | remembers everything, in SQLite |
 | `jobs.py`, `settings.py` | background work, schedule and settings |
-| `desktop.py`, `theme.py`, `preview.py` | the window, its look and the previews |
+| `desktop.py`, `theme.py`, `listen.py` | the window, its look and opening songs |
 
-SyncMyTunes is not made or endorsed by Spotify, Tidal, YouTube or Deezer.
+Ideas and fixes are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md). What changed in each
+version is in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+[GNU General Public License, version 3](LICENSE). You may use, study, share and change it.
+If you share a changed version, share its source under the same license.
+
+SyncMyTunes is an independent project, not made, endorsed or sponsored by Spotify, Tidal,
+YouTube or Google. Their names are trademarks of their owners and are used only to say what
+the app works with. The app uses YouTube API Services: see the
+[YouTube Terms of Service](https://www.youtube.com/t/terms) and the
+[Google Privacy Policy](https://policies.google.com/privacy).

@@ -1,0 +1,14 @@
+# Changelog
+
+## 0.2.0 (not released yet)
+
+- Play buttons open a song in the service that has it. The built-in previews are gone.
+- **Disconnect** deletes a service's sign-in and everything remembered about it.
+- History and search results are deleted after 30 days.
+- New Spotify playlists are checked after creation and made private.
+- Clearer messages when Windows or an antivirus refuses a change.
+
+## 0.1.0
+
+- First version: sync between Spotify, Tidal and YouTube, desktop app, import from local
+  folders and playlist files, watched folders.

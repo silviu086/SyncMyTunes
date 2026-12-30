@@ -67,6 +67,9 @@ class FakeService:
         if self.name == "youtube":
             self.meter(units=50 * len(ids))
 
+    def ensure_private(self, pid):
+        return True
+
     def remove(self, pid, ids):
         self.writes += ["-" + i for i in ids]
         self.take(*ids)

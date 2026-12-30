@@ -8,7 +8,7 @@ icon, version = os.environ["SYNCMYTUNES_ICON"], os.environ["SYNCMYTUNES_VERSION"
 analysis = Analysis(
     [os.path.join(root, "app.pyw")],
     pathex=[root],
-    datas=[(os.path.join(root, "README.md"), "."), (os.path.join(root, "packaging", "LICENSES.md"), ".")],
+    datas=[(os.path.join(root, "README.md"), "."), (os.path.join(root, "LICENSE"), "."), (os.path.join(root, "PRIVACY.md"), "."), (os.path.join(root, "packaging", "LICENSES.md"), ".")],
     # parts of Python and Qt that the app never uses
     excludes=["tkinter", "unittest", "pydoc", "test", "PySide6.QtQml", "PySide6.QtQuick", "PySide6.QtTest",
               "PySide6.QtSql", "PySide6.QtDesigner", "PySide6.QtHelp", "PySide6.QtOpenGL", "PySide6.QtPrintSupport"],

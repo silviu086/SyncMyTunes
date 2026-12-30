@@ -13,7 +13,7 @@ try:
 except ImportError:
     raise unittest.SkipTest("PySide6 is not installed")
 
-from syncmytunes import desktop, preview, settings
+from syncmytunes import desktop, settings
 from syncmytunes.theme import Switch
 
 
@@ -28,11 +28,11 @@ def state(**changes):
     events = [{"at": "2026-05-01 10:00:00", "playlist": "New music", "service": "tidal", "kind": k, "who": w,
                "track": track(n)} for n, (k, w) in enumerate([("added", "you"), ("added", "app"), ("removed", "you")])]
     return {"job": "refresh", "error": None, "changes": [], "added": 0, "problems": 0,
-            "config": {**settings.DEFAULTS, "playlists": ["New music"]}, "accounts": dict.fromkeys(desktop.NAMES, "ready"),
+            "config": {**settings.DEFAULTS, "playlists": ["New music"]}, "accounts": dict.fromkeys(desktop.NAMES, "ready"), "signed_in": desktop.NAMES,
             "overview": rows, "events": events, "searches": 3, "units": 40, "queue": False, "requests": {"spotify": 41, "tidal": 1}, "paused": {}, "last_sync": time.time(), "last_try": None, "last_folders": time.time(), "imports": [], "planned_from": time.time(),
             "last_check": time.time(), "next_sync": time.time() + 9999,
             "pending": [{"id": 7, "playlist": "New music", "service": "youtube", "track": track(1, "Someone"),
-                         "reasons": "unofficial channel", "yours": track(1)}],
+                         "reasons": "unofficial channel", "yours": track(1), "yours_service": "spotify"}],
             "removals": [{"group": 4, "playlist": "New music", "gone": {"tidal": track(2)}, "left": {"spotify": track(2)}}],
             "remote_playlists": {"spotify": {"New music": 6, "Only here": 3, "Both": 2}, "tidal": {"new music ": 6, "Both": None},
                                  "youtube": {"New music": 6}}, **changes}
@@ -168,22 +168,31 @@ class DesktopTests(unittest.TestCase):
             time.sleep(0.01)
         self.assertTrue(condition())
 
-    def test_preview(self):
-        bar = self.window.player
-        bar.player = mock.Mock()
-        with mock.patch.object(preview, "find", return_value={"url": "u", "link": "l"}), \
-                mock.patch.object(preview, "download", return_value="file.mp3"):
-            bar.toggle(track(1))
-            self.wait(lambda: bar.started)
-            bar.player.play.assert_called_once_with("file.mp3")
-            self.assertTrue(bar.playing(track(1)))
-            bar.toggle(track(1))
-            self.assertTrue(bar.isHidden())
-            self.assertFalse(bar.playing(track(1)))
-        with mock.patch.object(preview, "find", return_value=None):
-            bar.toggle(track(2))
-            self.wait(lambda: "no preview" in bar.note.text())
-            self.assertFalse(bar.playing(track(2)))
+    def test_listen(self):
+        self.give()
+        page = self.window.pages["Playlists"][0]
+        page.open("New music")
+        self.window.done(state(job="songs", songs=[(track(1), {"spotify": "removed", "tidal": "here", "youtube": "waiting"})]))
+        with mock.patch.object(desktop.listen, "open_song") as opened:
+            page.play(0)
+        opened.assert_called_once_with("tidal", "t1")
+        opened = mock.Mock(return_value=True)
+        with mock.patch.object(desktop.listen.QDesktopServices, "openUrl", opened):
+            for installed, expected in ((True, "spotify:track:x"), (False, "https://open.spotify.com/track/x")):
+                with mock.patch.object(desktop.listen, "app_installed", return_value=installed):
+                    desktop.listen.open_song("spotify", "x")
+                self.assertEqual(opened.call_args[0][0].toString(), expected)
+            self.assertFalse(desktop.listen.open_file("C:/nothing.mp3"))
+
+    def test_disconnect_asks_first(self):
+        self.give()
+        with mock.patch.object(desktop.webbrowser, "open") as opened:
+            with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.Cancel):
+                self.click("Accounts", "Disconnect")
+            self.assertEqual((self.sent, opened.called), ([], False))
+            with mock.patch.object(QMessageBox, "question", return_value=QMessageBox.Yes):
+                self.click("Accounts", "Disconnect")
+        self.assertEqual(self.sent, [("disconnect", "spotify")])
 
     def test_import(self):
         items = [{"position": n, "song": track(n), "status": s, "service": "spotify" if n < 2 else None,
@@ -261,6 +270,19 @@ class DesktopTests(unittest.TestCase):
                 guard.judge(*step)
             self.assertEqual(menu.isVisible(), open_after)
             menu.close()
+
+    def test_start_with_computer_explains_a_refusal(self):
+        self.give()
+        page = self.window.pages["Settings"][0]
+        for change, blocked, text in ((None, True, "Task Manager"), (PermissionError(5, "x"), False, "antivirus"), (None, False, "")):
+            self.window.notice("")
+            with mock.patch.object(settings, "set_start_with_computer", side_effect=change), \
+                    mock.patch.object(settings, "disabled_in_task_manager", return_value=blocked), \
+                    mock.patch.object(settings, "starts_with_computer", return_value=not text):
+                page.save_login(True)
+            self.assertIn(text, self.window.progress.text())
+            self.assertEqual(page.login.isChecked(), not text)
+            self.assertEqual(bool(self.window.progress.text()), bool(text))
 
     def test_country(self):
         self.give()
